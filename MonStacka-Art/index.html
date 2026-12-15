@@ -1,0 +1,67 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MonStacka · Art shelf</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f3e8;color:#16213a;font:16px/1.45 'Segoe UI',sans-serif}main,header>div{width:min(1200px,92%);margin:auto}header{background:#314cc2;color:white;border-bottom:4px solid #17213a;padding:24px 0}header>div,nav,.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header img{width:64px}h1,h2,p{margin:0}h1{font: bold 32px 'Comic Sans MS',cursive;color:#efffa4}header p{color:#e7eaff}#stats{margin-left:auto;font-weight:600}details{padding:14px 0;border-bottom:1px dashed #92929c}summary{cursor:pointer;font-weight:700}li{margin:7px 0}code{background:#eae6d8;padding:2px 5px;overflow-wrap:anywhere}nav{padding:22px 0;gap:7px}button,input,.link{background:white;color:inherit;border:2px solid #16213a;border-radius:9px;padding:8px 12px;font:600 14px 'Segoe UI',sans-serif}button,.link{cursor:pointer;text-decoration:none}button:hover,.link:hover{background:#e7ecff}button[aria-pressed=true],.link{background:#223baf;color:white}.link:hover{background:#182e92}input{margin-left:auto;width:195px}#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(335px,100%),1fr));gap:20px;padding-bottom:42px}article{background:#fffdf6;border:2px solid #16213a;border-radius:18px;box-shadow:3px 4px #16213a;overflow:hidden;display:flex;flex-direction:column}article:only-child{max-width:620px}.body{padding:16px;display:flex;flex-direction:column;gap:10px;flex:1}.row{justify-content:space-between;gap:6px}small{font:bold 13px Consolas,monospace;letter-spacing:1px}.tag{border-radius:20px;padding:4px 10px;font-weight:bold;background:#e1e6f9;font-size:13px}.start{background:#fae47e}.done{background:#aceacc}.later{background:#e4e1dc}h2{font-size:21px}article p{font-size:15px}section{display:flex;gap:2px}figure{margin:0;flex:1;min-width:0;background:repeating-conic-gradient(#dbe0ee 0 25%,#e5eaf6 0 50%) 0/22px 22px;padding:10px;display:grid;place-items:center;min-height:202px;position:relative}figure img{height:175px;width:100%;object-fit:contain;min-width:0;cursor:zoom-in}figcaption{position:absolute;bottom:5px;left:6px;background:#16213a;color:white;padding:1px 7px;border-radius:5px;font-size:12px}.note{background:#f3efdf;border-radius:9px;padding:11px;margin-bottom:6px}.foot{margin-top:auto}a{color:#243fa9;font-weight:600}dialog{padding:12px;border:2px solid;border-radius:16px;background:#e5eaf6;max-width:94vw}dialog::backdrop{background:#0d162acc}dialog img{display:block;max-height:75vh;max-width:85vw;margin:14px auto}#error{color:#a42230;overflow-wrap:anywhere}#first{padding-top:18px} @media(max-width:800px){input,#stats{margin-left:0}h1{font-size:25px}header img{width:42px}} 
+</style></head><body><header><div><img src="Previews/Icon.png" alt=""><div><h1>MonStacka / Art shelf</h1><p>Originals, editable parts &amp; finished drawings</p></div><div id="stats"></div></div></header>
+<main><p id="first"></p><details><summary>How to edit in Photopea and add a revision</summary><ol><li>Use <b>Starters</b> in the same folder as this page, or download a copy below. In Photopea use <b>File → Open</b> on the PSD. Keep its canvas size and position. Within GUIDES, turn on only one reference at a time and hide it again before saving.</li><li>Choose <b>File → Save as PSD</b>. Move the download into <b>Finished → the card ID</b> with a new name each time, e.g. <code>Finished/B01/eye-v1.psd</code>. A transparent PNG works too. Never overwrite a starter.</li><li>Double-click <b>Refresh catalog.cmd</b> beside this page. The newest readable file appears next to its source. Older versions stay in the folder. Or tell me the ID and the filename and I can file it for you.</li></ol><p>The catalog stays local. The guides are approximate. Separated gaze, tongue and jaw edges are editable first passes; hidden skin is an estimate. Finished means filed here, not integrated into the game.</p></details>
+<link rel="stylesheet" href="studio.css">
+<div id="studio" hidden>
+<div class="studioTop"><small>POSE REVIEW · SEPARATE FROM GAMEPLAY</small><button id="leave">Back to shelf</button></div>
+<div id="cast"></div>
+<div class="player"><button id="jointed">Jointed drawing</button><button id="single">Earlier pose</button><button id="matte">Light backdrop</button><a href="MonStacka%20-%20Joint%20rigs.zip" download>All seven Clean Rig PSDs</a></div>
+<div class="bench">
+<div><div class="screens"><canvas id="motion" width="700" height="530"></canvas><canvas id="part" width="390" height="530"></canvas></div>
+<div class="player"><button id="play">Pause</button><input aria-label="Pose position" id="scrub" type="range" min="0" max="1000" value="0"><button id="slow">½ speed</button></div>
+<div class="player"><button id="rest">Rest</button><button id="pose">Edit pose</button><button id="solo">Hide moving part</button></div>
+</div>
+<div class="task"><small id="source"></small><h2 id="focus"></h2><p id="look"></p>
+<label>Inspect a layer group <select id="pick"></select></label>
+<p id="paint"></p><a id="getPose" class="link">Get Motion PSD</a>
+<details><summary>How to edit this pose</summary><p id="instructions"></p><p>Keep the canvas size and top-level group names. Paint inside those groups. Leave Reference hidden. Save a new PSD in the folder below and run Refresh catalog.cmd. A compatible PSD animates here; flat files stay on the shelf as still previews.</p><code id="folder"></code></details>
+<div id="votes"><button>Looks good</button><button>Adjust motion</button><button>I’ll draw</button></div>
+<textarea id="thought" rows="2" aria-label="Review note" placeholder="Optional note — what looks off?"></textarea>
+<div class="studioTop"><small id="progress"></small><button id="advance">Next →</button></div>
+</div></div>
+<div class="studioTop"><a href="MonStacka%20-%20Motion%20poses.zip" download>All seven Motion PSDs</a><span id="saved"></span><button id="send">Save feedback</button></div>
+</div>
+<div id="test" hidden>
+<style>
+#test{margin-top:18px;padding:18px;border-radius:14px;background:#13212e;color:#f4ecd9;display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:18px}#test[hidden]{display:none}#test canvas{width:100%;background:#091317;border-radius:9px}#test p{margin:10px 0}#test button{color:#15243b}#test button[aria-pressed=true]{color:white}#test small{color:#9de5cc}#test .row{justify-content:flex-start}#test a{color:#a7e6df}@media(max-width:750px){#test{grid-template-columns:1fr}}
+</style>
+<canvas width="720" height="360" aria-label="Two touching monsters share a seam. A third across a gap stays still."></canvas>
+<div><small>MOTION SKETCH · NOT LIVE GAMEPLAY</small><h2>Where the bodies meet</h2>
+<p>Watch the yellow and pink edges reach into each other. Once they meet, both bodies breathe together. The cyan monster stays separate.</p>
+<div class="row"><button id="replay">Replay melt</button><button id="join">Fuse</button><button id="sever">Clear bottom row</button><button id="pause">Pause</button></div>
+<p>Below: open a Detail PSD and expand “Face edits”. Hide a feature to check its backing. Estimated fills are editable guesses. The original Moving parts group is preserved but hidden. The separate strand is retired.</p>
+<a href="MonStacka%20-%20Detail%20PSDs.zip" download>All seven Detail PSDs</a> · <a href="Visual%20Handoff.html">Review survey</a> · <a href="Pressure%20Seal%20Lab.html?living=1">Play lab</a></div></div>
+<p id="error"></p><nav aria-label="Shelf filters"><input type="search" placeholder="Search ID or name" aria-label="Search ID or name"></nav><div id="cards"></div></main>
+<dialog><form method="dialog"><button>Close</button></form><img alt=""></dialog><script src="shelf.js"></script><script>
+const $=q=>document.querySelector(q),make=(tag,text,cls)=>{const el=document.createElement(tag);if(text)el.textContent=text;if(cls)el.className=cls;return el};
+let filter=['#handoff','#motion'].includes(location.hash)?'Handoff':'All';const finished=shelf.cards.filter(c=>c.file).length;
+const motionNotes={
+ B01:'Smooth the gaze first. The eyes should wander separately, then focus together.',
+ LYS01:'Test uneven heavy blinks and a flexible tongue before painting behind its root.',
+ M01:'Track nearby pieces and clench on landing. Compare a torn eye with a retracted eye after fusion.',
+ S01:'Slow alternating blinks. Test the split jaws against the recordings and a cut through the grin.',
+ G01:'Turn and impact tests come first. Only draw a folded ear if the existing middle ear cannot bend convincingly.',
+ D01:'Move the two noses independently and tighten the sewn mouth. Both are already separated.',
+ A01:'Try sharp eye movements, a nose twitch and a clenched grin before adding any paint.'
+};
+$('#stats').textContent=`${shelf.cards.filter(c=>c.starter).length} layered starters · ${finished} filed`;
+$('#first').textContent='No drawings assigned. Start with the tongue and jaw. Only choose “I’ll draw” if you want to edit a pose.';
+const launch=make('button','Review motion');$('#first').prepend(launch);
+$('#error').textContent=shelf.errors.join(' / ');
+for(const label of ['Handoff','All','Monsters','Shared','Interface','Filed','Later']){const b=make('button',label);b.onclick=()=>{filter=label;render()};$('nav').insertBefore(b,$('nav input'))}
+function figure(src,label,title){const f=make('figure'),i=make('img');i.src=src;i.alt=title;i.tabIndex=0;i.onclick=()=>{$('dialog img').src=src;$('dialog img').alt=title;$('dialog').showModal()};i.onkeydown=e=>{if(e.key==='Enter')i.click()};f.append(i,make('figcaption',label));return f}
+function render(){const q=$('nav input').value.trim().toLowerCase();const grid=$('#cards');grid.replaceChildren();document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.textContent===filter));
+$('#test').hidden=!$('#studio').hidden||filter!=='Handoff'||!!q;
+for(const c of shelf.cards){const base=c.id==='MAT02';if(filter==='Handoff'?!(motionNotes[c.id]||base):filter!=='All'&&filter!==c.category&&!(filter==='Filed'&&c.file)&&!(filter==='Later'&&!c.key&&!c.file))continue;if(![c.id,c.title,c.have,c.file,motionNotes[c.id]].join(' ').toLowerCase().includes(q))continue;
+const a=make('article'),pics=make('section'),body=make('div',null,'body'),row=make('div',null,'row'),foot=make('div',null,'foot row');
+if(c.key)pics.append(figure('Previews/'+c.key+'.png',c.starter?'Starter':'Original',c.title));if(c.file)pics.append(figure('Previews/'+c.id+'-latest.png','Filed',c.title+' revision'));if(!pics.children.length)pics.append(make('figure','Optional · no drawing yet'));
+if(motionNotes[c.id])pics.append(figure('Previews/'+c.key+'-parts.png','Isolated parts',c.title+' parts'));
+const state=c.file?['Filed','done']:!c.key?['Later','later']:base?['Optional base','start']:['Reuse',''];row.append(make('small',c.id+' / '+c.category),make('span',state[0],'tag '+state[1]));body.append(row,make('h2',c.title),make('p',c.have),make('p',c.file?'Filed: '+c.file:motionNotes[c.id]||c.tip,'note'));
+if(c.motion){const b=make('button','Review motion');b.dataset.pose=c.id;foot.append(b)}
+if(motionNotes[c.id]){const link=make('a','Detail PSD','link');link.download=c.key+' - Detail.psd';link.href='Starters/'+link.download;foot.append(link)}
+if(c.starter){let link=make('a',motionNotes[c.id]?'Original PSD':'Get PSD',motionNotes[c.id]?null:'link');link.href='Starters/'+c.key+'.psd';link.download=c.key+'.psd';foot.append(link)}
+if(c.file){let link=make('a','Get revision');link.href='Finished/'+c.id+'/'+encodeURIComponent(c.file);link.download=c.file;foot.append(link)}else foot.append(make('small','Finished/'+c.id));body.append(foot);a.append(pics,body);grid.append(a)}if(!grid.children.length)grid.append(make('p',filter==='Filed'?'No matching revisions. Save an edit in Finished and refresh the catalog.':'No matches. Try another ID or filter.'))}
+$('nav input').oninput=render;render();
+</script><script src="contact.js"></script><script src="joints.js"></script><script src="studio.js"></script></body></html>

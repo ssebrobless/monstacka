@@ -4,6 +4,12 @@ enhanced/src/assets/debug-*.png
 **/__pycache__/
 *.pyc
 
+# MonStacka desktop dependencies and generated builds
+/MonStacka/node_modules/
+/MonStacka/dist/
+/MonStacka/MonStacka.exe
+/MonStacka/*.log
+
 # Unity editor/runtime generated files
 MonStacka-v2/Library/
 MonStacka-v2/Temp/

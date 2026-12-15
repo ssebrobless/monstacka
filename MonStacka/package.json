@@ -1,0 +1,16 @@
+{
+  "name": "monstacka",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "node --test tests/*.test.js",
+    "desktop": "tauri build --no-bundle"
+  },
+  "devDependencies": {
+    "vite": "^6.4.1",
+    "@tauri-apps/cli": "^2.10.0"
+  }
+}

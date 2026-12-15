@@ -1,0 +1,31 @@
+[package]
+name = "monstacka-game"
+version = "1.0.0"
+description = "MonStacka! standalone Windows game"
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "monstacka_game_lib"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "MonStacka"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.5.6", features = [] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+tauri = { version = "2.10.3", features = [] }
+percent-encoding = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
