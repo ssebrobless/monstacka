@@ -22,13 +22,13 @@ const vol=v=>{v=clamp((+v||0)/100,0,1);return v*v};
 export function createSound(initial={}){
   let cfg={master:80,music:70,effects:80,voices:80,ambient:60,reduce:false,...initial};
   let ctx=null,master,comp,musicBus,musicLP,fxBus,voiceBus,ambBus,analyser,anaBuf;
-  let loading=null;
+  let loading=null,loaded=false;
   const buf={neutral:[],impact:[]};let bgm=null,noiseBuf=null;
   let scene='home',floor=0,paused=false,stopped=false;
   let music=null,musicOffset=null;
   let amb=null;
-  let voice=null; // {src,gain,id,kind,t0,end}
-  const last={};let nowActive=0;let lastVoiceEnd=0,lastLevel=0,lvT=0;
+  let neutral=null,impact=null,pendingSpawn=null,pendingImpact=null;
+  const last={};let nowActive=0,lastLevel=0,lvT=0;
   const rr={neutral:[0,0,0,0,0,0,0],impact:[0,0,0,0,0,0,0]};
 
   const t=()=>ctx.currentTime;
@@ -83,6 +83,10 @@ export function createSound(initial={}){
       });
       jobs.push(dec(BASE+'monstacka-bgm.ogg').then(b=>{bgm=b}));
       await Promise.all(jobs);
+      loaded=true;
+      if(pendingImpact!==null)playVoice(pendingImpact,'impact');
+      if(pendingSpawn!==null)playVoice(pendingSpawn,'neutral');
+      pendingImpact=pendingSpawn=null;
       syncMusic();syncAmbience();
     })();
     return loading;
@@ -230,30 +234,26 @@ export function createSound(initial={}){
   }
 
   // ---------- voices ----------
-  function stopVoice(fade=.06){
-    const v=voice;if(!v)return;voice=null;
-    try{v.gain.gain.cancelScheduledValues(t());v.gain.gain.setValueAtTime(v.gain.gain.value,t());
-      v.gain.gain.linearRampToValueAtTime(0,t()+fade);v.src.stop(t()+fade+.02)}catch{}
-    v.fading=true;fadingVoice=v;
-  }
-  let fadingVoice=null;
-  function playVoice(id,kind,index,force){
-    if(!ctx||id<0||id>=letters.length)return false;
-    const list=buf[kind][id]||[];const avail=list.map((b,i)=>b?i:-1).filter(i=>i>=0);
-    if(!avail.length)return false;
-    const now=t();
-    if(!force){
-      if(voice&&voice.end>now){
-        // overlap policy: impact may cut neutral, never the reverse; impacts don't cut impacts within 140 ms
-        if(kind==='neutral')return false;
-        if(voice.kind==='impact'&&now-voice.t0<.14)return false;
-      }
-      if(kind==='neutral'&&now<lastVoiceEnd+.6)return false;
+  function stopVoice(fade=.04){
+    pendingSpawn=pendingImpact=null;
+    for(const v of [neutral,impact]){
+      if(!v)continue;
+      const now=t();
+      v.gain.gain.cancelScheduledValues(now);
+      v.gain.gain.setTargetAtTime(0,now,fade/4);
+      v.src.stop(now+fade);
     }
-    let i;
-    if(index==null){i=avail[rr[kind][id]++%avail.length]}else if(avail.includes(index)){i=index}else return false;
+    neutral=impact=null;
+  }
+  function playVoice(id,kind,index){
+    if(!ctx||id<0||id>=letters.length)return false;
+    const list=buf[kind][id];
+    if(!list?.length)return false;
+    const i=index??rr[kind][id]++%list.length;
     const b=list[i],env=ENV[id];
-    stopVoice(kind==='impact'?.05:.12);
+    if(!b)return false;
+    // Let the landing ring out while the newly dealt monster starts talking.
+    const now=kind==='neutral'&&impact?Math.max(t(),impact.t0+.22):t();
     const src=ctx.createBufferSource(),g=ctx.createGain();
     src.buffer=b;src.connect(g);g.connect(voiceBus);
     const base=b._n*env.gain*(kind==='impact'?.9:.75);
@@ -262,21 +262,28 @@ export function createSound(initial={}){
     g.gain.setValueAtTime(0,now);g.gain.linearRampToValueAtTime(base,now+atk);
     g.gain.setValueAtTime(base,now+Math.max(atk,dur-rel));g.gain.linearRampToValueAtTime(0,now+dur);
     src.start(now,0,dur+.02);
-    const v={src,gain:g,id,kind,t0:now,end:now+dur};
-    src.onended=()=>{g.disconnect();if(voice===v)voice=null;if(fadingVoice===v)fadingVoice=null;lastVoiceEnd=Math.max(lastVoiceEnd,t())};
-    voice=v;lastLevel=0;lvT=0;lastVoiceEnd=now+dur;
+    const v={src,gain:g,id,t0:now};
+    src.onended=()=>{g.disconnect();if(neutral===v)neutral=null;if(impact===v)impact=null};
+    if(kind==='neutral')neutral=v;else impact=v;
+    lastLevel=0;lvT=0;
     return true;
   }
 
   function event(e){
-    if(!e||!ready()||paused||!ctx||ctx.state!=='running')return;
-    const id=Number.isFinite(e.id)?e.id:-1;
-    sfx(e);
-    if(id<0)return;
-    switch(e.type){
-      case 'spawn':playVoice(id,'neutral');break;
-      case 'drop':case 'lock':case 'clear':case 'attack':playVoice(id,'impact');break;
-      case 'warning':playVoice(id,'neutral');break;
+    if(!e||!ready()||paused)return;
+    if(ctx.state==='running')sfx(e);
+    // Hard drop also generates a lock. Only lock owns the recorded impact.
+    if(e.type==='lock'){
+      stopVoice();
+      if(loaded)playVoice(e.id,'impact');
+      else pendingImpact=e.id;
+    }else if(e.type==='spawn'){
+      if(neutral)stopVoice();
+      if(loaded)playVoice(e.id,'neutral');
+      else pendingSpawn=e.id;
+    }else if(e.type==='lose'||e.type==='win'){
+      pendingSpawn=null;
+      if(neutral)stopVoice();
     }
   }
 
@@ -295,7 +302,7 @@ export function createSound(initial={}){
       const same=name===scene&&(fl|0)===floor;
       const wasFilm=scene==='film';
       scene=name;floor=fl|0;
-      if(name==='film')stopVoice(.03);
+      if(name!=='room'||!same)stopVoice(.03);
       if(!ctx||same)return;
       applyMix();
       if(wasFilm||name==='film')syncMusic();
@@ -309,9 +316,14 @@ export function createSound(initial={}){
     event,
     audition(id,kind,index=0){
       if(stopped||scene==='film')return Promise.resolve(false);
-      return api.unlock().then(()=>!stopped&&scene!=='film'&&playVoice(id|0,kind==='impact'?'impact':'neutral',index|0,true));
+      return api.unlock().then(()=>{
+        if(stopped||scene==='film')return false;
+        stopVoice();
+        return playVoice(id|0,kind==='impact'?'impact':'neutral',index|0);
+      });
     },
     get voice(){
+      const voice=neutral&&neutral.t0<=t()?neutral:impact;
       if(!ctx||!voice||ctx.state!=='running')return {id:-1,level:0};
       const n=performance.now();
       if(n-lvT>8){
