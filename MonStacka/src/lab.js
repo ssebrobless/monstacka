@@ -1,0 +1,320 @@
+import {missions, names, sizes} from './content.js';
+import {create, step, HZ, active, guardInterval, ABILITIES} from './engine.js';
+import {createBiology} from './biology.js';
+import {createSound} from './sound.js';
+import {defaults} from './profile.js';
+import {input} from './input.js';
+import * as gallery from './gallery.js';
+import {createCues} from './lab-cues.js';
+import {populate, forceNext, prime, triggerAssist, triggerEnemy} from './lab-sim.js';
+
+const $=id=>document.getElementById(id);
+const canvas=$('screen'), ctx=canvas.getContext('2d'), film=$('film');
+const options={...defaults,reduce:matchMedia('(prefers-reduced-motion: reduce)').matches};
+const sound=createSound(options), cues=createCues();
+// This document has its own module graph. Reset edited missions from the untouched
+// catalog on every room change. Never load a player profile or write game records.
+const catalog=structuredClone(missions), freePass={completed:missions.map((_,i)=>i)};
+const tuning={gravity:'gravity',lock:'lock',limit:'time',hp:'hp',preview:'preview'};
+const help=[
+ 'Earn 1.5× line points at 14 rows or higher.', 'Slow the fall and extend the time to lock for 8 seconds.',
+ 'See two extra previews for 8 seconds.', 'Consume up to 8 waste cells.', 'Highlight the landing for 8 seconds.',
+ 'Seal one covered hole.', 'Remove up to 6 waste cells.'
+];
+const threats=['Boost enemy difficulty and pressure.','Cancel charge and block assists. Clear a line to recover.','Cut the marked piece’s line value.','Eat a monster at the top of the stack.','Dim the pile temporarily.','Stitch a monster next to the source. Clear another line to free it.','Raise the floor. Clear a line or wait 6 seconds to release it.'];
+const guide={pressure:'Watch the warning on the right. When the floor rises, press Space to clear the gap and release the row.',sedate:'Press Space to land Lysergicada. Watch the charge discharge and the next monster slow down for 8 seconds.',normal:'Pick a test to replay it from the same starting position. Tests replace the current pile.'};
+const styleHelp={mechanical:'Steel gauges and segmented lamps on every floor.',biological:'Living tissue on every floor. Look for contractions before the attack.',hybrid:'Hybrid shifts from steel to living tissue as you descend.'};
+let bio,controller,s,scene='room',index=0,style='hybrid',playing=false,unlocked=false,muted=false;
+let age=0,last=0,lag=0,dirty=true,field,doors,focus=0,signalTimer,patch={};
+const keys=[],lights=new Map();
+const down=k=>lights.get(k)>s.tick;
+const floorOf=i=>Number(missions[i].id[0])-1;
+const monster=()=>Number($('monster').value);
+const fmt=t=>`${String(Math.floor(t/60)).padStart(2,'0')}:${String(Math.floor(t%60)).padStart(2,'0')}.${Math.floor(t*10)%10}`;
+function note(message,kind=''){
+ const row=document.createElement('li'),stamp=document.createElement('time');
+ stamp.textContent=fmt(s.time);row.className=kind;row.append(stamp,message);
+ const list=$('log');list.prepend(row);if(list.childElementCount>100)list.lastChild.remove();
+}
+function signal(text,ms=2200){
+ clearTimeout(signalTimer);$('signal').textContent=text;
+ if(text&&ms)signalTimer=setTimeout(()=>$('signal').textContent='',ms);
+}
+function select(group,value){for(const b of $(group).querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.value===value))}
+function soundOn(){
+ if(unlocked||muted)return;
+ unlocked=true;sound.unlock().catch(()=>{unlocked=false;signal('Audio unavailable')});
+}
+function release(){
+ controller.reset();lights.clear();keys.length=0;
+ if(!s)return;
+ for(const k of ['left','right','soft'])if(s.keys[k])keys.push('-'+k);
+}
+function run(on){
+ if(scene==='room'&&s.status!=='playing')on=false;
+ if(!on)release();
+ playing=on;last=performance.now();lag=0;dirty=true;
+ $('play').textContent=on?'Pause':'Play';$('state').textContent=on?'Live':'Paused';$('state').classList.toggle('live',on);
+ sound.pause(!on);
+ if(scene==='film'){
+  if(on)film.play().catch(()=>{if(scene==='film'&&playing){run(false);signal('Click Play to start the film')}});
+  else film.pause();
+ }
+ if(document.body.classList.contains('clean')&&scene==='room'&&s.status==='playing')signal(on?'':'Paused · P to resume · V for tools',0);
+}
+function switchScene(to){
+ release();film.pause();scene=to;age=0;signal('');$('enter').hidden=true;$('endTitle').hidden=true;
+ $('hall').textContent=to==='hall'?'Chamber':'Hallway';$('ending').textContent=to==='film'?'Return':'Ending';
+ $('step').disabled=to!=='room';$('door').disabled=to!=='room';$('play').disabled=['door','end'].includes(to);
+ $('screen').style.cursor=to==='hall'||to==='door'?'pointer':'default';
+ sound.pause(true);sound.scene(to==='hall'?'hall':to==='film'?'film':'room',floorOf(index));
+}
+function prepare(){
+ gallery.prepare(scene,index,options,freePass,sizes[s.config.size]);field=gallery.threshold();dirty=true;
+}
+function destinations(){
+ $('floor').value=floorOf(index);$('room').replaceChildren();
+ catalog.forEach((m,i)=>{if(floorOf(i)===floorOf(index))$('room').add(new Option(`${m.id} · ${m.title}`,i))});
+ $('room').value=index;
+}
+function setup(i=index,example='normal'){
+ missions[index]=catalog[index];index=i;
+ const spec=missions[i]={...catalog[i],...patch};
+ if(example==='pressure')spec.enemies=[6];
+ if(example==='sedate'){spec.enemies=[];spec.hold=true;spec.mute=false}
+ switchScene('room');destinations();
+ const lab={threshold:Number($('threshold').value),policy:$('policy').value};
+ s=create({mode:'campaign',room:i,size:Number($('size').value),assists:true,seed:17,lab});
+ for(const [id,key] of Object.entries(tuning))$(id).value=spec[key];
+ $('hold').checked=spec.hold;
+ $('charge').replaceChildren();for(let n=0;n<=lab.threshold;n++)$('charge').add(new Option(n===lab.threshold?`${n} · Trigger`:`${n} / ${lab.threshold}`,n));
+ $('log').replaceChildren();$('guide').textContent=guide[example];
+ if(example==='pressure'){
+  populate(s,'gap');s.guardElapsed=guardInterval(s)-2.15;
+ }else if(example==='sedate'){
+  populate(s,'low');prime(s,1);
+ }
+ bio.reset();cues.reset();prepare();run(false);
+ note(`${spec.id} · ${spec.title} — ${example==='normal'?'room ready':example==='pressure'?'isolated Guard Pressure':'isolated Sedate'}`);
+ if(example==='normal')note(`Threats: ${spec.enemies.map(id=>gallery.attacks[id]).join(' · ')||'None'}`,'enemy');
+ if(example==='sedate')events(step(s,['hold']));
+ update();draw();
+}
+function jump(i){patch={};select('preset','original');setup(i)}
+function ensureRoom(){if(scene!=='room'||s.status!=='playing')setup()}
+function start(){
+ if(playing)return;
+ run(true);
+ if(s.tick<=1&&scene==='room')sound.event({type:'spawn',id:s.piece.id});
+}
+function example(which){
+ const id=which==='sedate'?1:6;$('monster').value=id;describe();
+ setup(index,which);start();
+ if(which==='sedate')note('Press Space to activate Sedate','friend');
+}
+function events(batch){
+ for(const e of batch){
+  gallery.event(e,s);sound.event(e);cues.event(e,s);
+  switch(e.type){
+   case 'hold':note(`${names[e.id]} stored${s.fromHold||batch.some(item=>item.type==='lock')?' · '+names[batch.find(item=>item.type==='spawn').id]+' retrieved':' · place the new piece first'}`);break;
+   case 'lock':note(`${names[e.id]} landed`);break;
+   case 'clear':note(`${e.count} line${e.count===1?'':'s'} cleared · score ${s.score}`,'friend');break;
+   case 'charge':note(`Hold charged · ${e.count} / ${s.config.lab.threshold}`,'friend');break;
+   case 'stored':note(`${ABILITIES[e.id]} stored · waiting for a target`,'friend');break;
+   case 'preserved':note(`${ABILITIES[e.id]} · no target, charge kept`);break;
+   case 'released':note(`${ABILITIES[e.id]} released · ${e.count} affected`,'friend');break;
+   case 'assist':note(`${names[e.id]} · ${ABILITIES[e.id]} · ${e.id===active(s)?help[e.id]:e.text}`,'friend');break;
+   case 'attack':note(`${names[e.id]} · ${gallery.attacks[e.id]} · ${e.text==='rush pressure'?'extra pressure row':threats[e.id]}`,'enemy');break;
+   case 'relief':note(`${e.id===6?'Pressure released':'Assists available again'} · ${e.text==='clear'?'line clear':'expired'}`,'friend');break;
+   case 'warning':note(e.text==='pressure'?'Guard Pressure · floor rises in 2s':e.text,'enemy');break;
+   case 'lose':case 'win':note(e.text);break;
+  }
+ }
+ if(s.status==='won')exitRoom();
+ if(s.status==='lost'){
+  run(false);$('play').disabled=true;signal(`${s.reason} · R to reset`,0);$('state').textContent='Lost';
+ }
+ dirty=true;
+}
+function tick(){
+ const prior=active(s);
+ const batch=step(s,keys);keys.length=0;
+ if(batch.length)events(batch);
+ if(prior!==-1&&active(s)!==prior)note(`${ABILITIES[prior]} ${s.spit>s.time?'interrupted':'ended'}`);
+}
+function update(){
+ const time=fmt(s.time);
+ if($('clock').textContent!==time)$('clock').textContent=time;
+ const stats=`${s.score} pts · ${s.lines} lines · ${s.drops} placed`;
+ if($('stats').textContent!==stats)$('stats').textContent=stats;
+ if(document.activeElement!==$('charge')&&Number($('charge').value)!==s.charge)$('charge').value=s.charge;
+ const locked=!missions[index].hold;
+ for(const id of ['charge','prime','assist'])$(id).disabled=locked;
+ const msg=locked?'Hold locked in this room. Enable it under Balance.':s.spit>s.time?'Assists blocked. Clear a line to recover.':s.storedAssist>=0?`${ABILITIES[s.storedAssist]} is waiting for a target.`:s.fromHold?`Land ${names[s.piece.id]} to ${s.charge>=s.config.lab.threshold-1?'activate '+ABILITIES[s.piece.id]:'gain a charge'}.`:s.swapped?'Place this piece before swapping again.':s.hold===null?'C stores a monster. Retrieve it later and land it to earn a charge.':`C retrieves ${names[s.hold]}. ${help[s.hold]}`;
+ if($('holdHelp').textContent!==msg)$('holdHelp').textContent=msg;
+}
+function draw(){
+ if(scene==='room'){
+  gallery.matchFrame(s,options,down,sound.voice,!playing);
+  if(s.status==='playing')cues.draw(ctx,s,field,style,options.reduce);
+  update();
+ }else if(scene==='hall')gallery.hallFrame(age,focus);
+ else if(scene==='exit'&&gallery.exitFrame(age)){
+  switchScene('door');run(false);$('enter').hidden=false;$('enter').textContent=index===19?'Step into daylight':'Return to hallway';
+ }else if(scene==='film'){
+  gallery.cinema(film);$('endTitle').hidden=film.currentTime<13.5;$('endTitle').style.opacity=Math.min(1,(film.currentTime-13.5)/3.2);
+ }
+ dirty=false;
+}
+function frame(now){
+ controller.poll();
+ if(playing){
+  const delta=Math.max(0,Math.min(.25,(now-last)/1000))*Number($('rate').value);last=now;age+=delta;
+  if(scene==='room'){
+   lag+=delta*HZ;
+   while(lag>=1&&playing&&scene==='room'){lag--;tick()}
+  }
+ }
+ if(playing||dirty)draw();
+ requestAnimationFrame(frame);
+}
+function hall(){
+ switchScene('hall');prepare();doors=gallery.targets().map(d=>{
+  const path=new Path2D();for(let i=0;i<d.polygon.length;i+=2)path.lineTo(d.polygon[i],d.polygon[i+1]);path.closePath();return {...d,path};
+ });
+ focus=doors.findIndex(d=>d.index===index);run(true);signal('← → Select door · Enter to visit');
+}
+function enterDoor(){
+ if(scene==='door'){if(index===19)ending();else hall();return}
+ if(scene==='end'){setup();return}
+ const target=doors[focus];if(target.index>=0)jump(target.index);
+ else if(index>=17)ending();else{jump(doors.at(-2).index+1);hall()}
+}
+function hit(e){
+ const b=canvas.getBoundingClientRect();return doors.findIndex(d=>ctx.isPointInPath(d.path,(e.clientX-b.left)*1600/b.width,(e.clientY-b.top)*900/b.height));
+}
+function exitRoom(){
+ // Capture only settled tissue for the drain, not the active monster or test overlay.
+ gallery.matchFrame({...s,status:'won'},options,down,sound.voice,true);
+ gallery.beginExit(s);switchScene('exit');run(true);
+}
+function ending(){
+ switchScene('film');film.currentTime=0;film.playbackRate=Number($('rate').value);film.muted=muted;film.volume=.55;run(true);
+}
+film.onended=()=>{switchScene('end');run(false);$('endTitle').hidden=false;$('endTitle').style.opacity=1;$('enter').hidden=false;$('enter').textContent='Return to chamber'};
+function describe(){
+ const id=monster();
+ for(const [control,label,value] of [['assist','Friendly',ABILITIES[id]],['attack','Enemy',gallery.attacks[id]]]){
+  const small=document.createElement('small');small.textContent=label;$(control).replaceChildren(small,value);
+ }
+ $('description').textContent=help[id]+' / '+threats[id];
+}
+function manual(fn){
+ ensureRoom();release();start();
+ const batch=fn(s,monster());
+ events(batch);update();
+ if(batch.length===1&&batch[0].type==='warning')signal(batch[0].text);
+}
+function clean(){
+ const hidden=document.body.classList.toggle('clean');
+ signal(hidden?'V to show tools · P to play or pause':'');
+}
+function fullscreen(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen()}
+function toggle(){
+ if(playing){
+  if(scene==='room'&&keys.length)tick();
+  run(false);
+ }else if(!$('play').disabled)start();
+}
+function submit(action){
+ if(action==='retry'){setup();return}
+ if(action==='pause'){toggle();return}
+ if(scene!=='room'||s.status!=='playing')return;
+ if(action.startsWith('-')){lights.delete(action.slice(1));if(!playing)return}
+ else {start();lights.set(action,['left','right','soft'].includes(action)?Infinity:s.tick+16)}
+ keys.push(action);
+}
+function navigate(code){
+ if(code==='KeyV'){clean();return true}
+ if(scene==='hall'){
+  if(code.startsWith('Arrow')){focus=(focus+doors.length+(['ArrowLeft','ArrowUp'].includes(code)?-1:1))%doors.length;dirty=true;return true}
+  if(code==='Enter'||code==='Space'){enterDoor();return true}
+ }
+ if((scene==='door'||scene==='end')&&(code==='Enter'||code==='Space')){enterDoor();return true}
+ if(scene!=='room'&&code==='Escape'){setup();return true}
+ if(code==='Enter'||scene==='film'&&code==='Space'){toggle();return true}
+ return false;
+}
+function wire(){
+ gallery.floors.forEach((name,i)=>$('floor').add(new Option(`0${i+1} · ${name}`,i)));
+ sizes.forEach(([w,h],i)=>$('size').add(new Option(`${w} × ${h}`,i)));
+ $('size').value=3;
+ for(const id of ['next','monster'])names.forEach((name,i)=>$(id).add(new Option(name,i)));
+ $('monster').value=1;describe();$('monster').onchange=describe;
+ $('floor').onchange=()=>jump(catalog.findIndex((_,i)=>floorOf(i)===Number($('floor').value)));
+ $('room').onchange=()=>jump(Number($('room').value));
+ $('size').onchange=$('threshold').onchange=$('policy').onchange=$('reset').onclick=()=>setup();
+ $('view').onclick=clean;$('play').onclick=toggle;$('hall').onclick=()=>scene==='hall'?setup():hall();
+ $('audio').onclick=()=>{muted=!muted;sound.set({master:muted?0:options.master});film.muted=muted;$('audio').textContent=muted?'Sound off':'Sound on';$('audio').setAttribute('aria-pressed',String(!muted));if(!muted)soundOn()};
+ $('step').onclick=()=>{run(false);for(let i=0;i<HZ/10&&scene==='room'&&s.status==='playing';i++)tick()};
+ $('rate').onchange=()=>{film.playbackRate=Number($('rate').value)};
+ $('door').onclick=exitRoom;$('enter').onclick=enterDoor;$('ending').onclick=()=>scene==='film'?setup():ending();
+ $('expand').onclick=()=>{const open=$('log').parentElement.classList.toggle('open');$('expand').textContent=open?'Collapse':'Expand';$('expand').setAttribute('aria-expanded',String(open))};
+ canvas.onpointermove=e=>{if(scene==='hall'){const i=hit(e);if(i>=0){focus=i;dirty=true}}};
+ canvas.onclick=e=>{
+  if(scene==='hall'){const i=hit(e);if(i>=0){focus=i;enterDoor()}}
+  else if(scene==='door'||scene==='end')enterDoor();else toggle();
+ };
+ const tabs=document.querySelectorAll('[data-tab]');
+ for(const tab of tabs)tab.onclick=()=>{
+  for(const t of tabs){$(t.dataset.tab).hidden=tab!==t;t.setAttribute('aria-pressed',String(t===tab))}
+  document.querySelector('.scroll').scrollTop=0;
+ };
+ for(const b of $('style').children)b.onclick=()=>{style=b.value;select('style',style);$('styleHelp').textContent=styleHelp[style];dirty=true};
+ $('pressure').onclick=()=>example('pressure');$('sedate').onclick=()=>example('sedate');
+ $('assist').onclick=()=>manual(triggerAssist);$('attack').onclick=()=>manual(triggerEnemy);
+ $('prime').onclick=()=>{ensureRoom();run(false);prime(s,monster());cues.reset();prepare();note(`${names[monster()]} ready · C retrieves, Space activates`,'friend')};
+ $('charge').onchange=()=>{
+  const count=Number($('charge').value);ensureRoom();
+  if(count===s.config.lab.threshold)manual(triggerAssist);
+  else{run(false);s.charge=count;cues.reset();prepare();note(`Set charge to ${count} / ${s.config.lab.threshold}`)}
+ };
+ $('queue').onclick=()=>{ensureRoom();forceNext(s,Number($('next').value));note(`Next · ${names[s.queue[0]]}`);dirty=true};
+ function pile(kind){
+  ensureRoom();run(false);const changes=populate(s,kind);
+  bio.reset();cues.reset();prepare();note(`Board setup · ${kind}`);
+  events(changes);
+ }
+ for(const b of $('setups').children)b.onclick=()=>pile(b.value);
+ $('waste').onclick=()=>pile('waste');
+ $('reduce').checked=options.reduce;$('dither').value=options.dither;$('amount').textContent=options.dither+'%';
+ for(const k of ['reduce','contrast','dither'])$(k).onchange=()=>{
+  options[k]=k==='dither'?Number($(k).value):$(k).checked;$('amount').textContent=options.dither+'%';sound.set(options);if(muted)sound.set({master:0});
+  if(scene==='room'||scene==='hall')prepare();else setup();
+ };
+ for(const b of $('preset').children)b.onclick=()=>{
+  if(b.value==='original'){jump(index);return}
+  select('preset',b.value);patch={time:150,gravity:.32,lock:.30,preview:2,hold:true};setup(19);
+ };
+ $('tuning').onsubmit=e=>{
+  e.preventDefault();patch={hold:$('hold').checked};for(const [id,key] of Object.entries(tuning))patch[key]=Number($(id).value);
+  select('preset','');setup();
+ };
+ // Keep keyboard controls off form fields, but return pointer users straight to play.
+ document.addEventListener('keydown',e=>{
+  if(e.target.matches?.('input, select, button')&&e.code!=='KeyV'){
+   if(e.code==='Escape'){e.preventDefault();canvas.focus()}
+   e.stopPropagation();
+  }
+ });
+ document.addEventListener('click',e=>{if(e.detail&&e.target.closest('button'))canvas.focus({preventScroll:true})});
+ document.addEventListener('change',e=>{if(e.target.matches('select,input[type=checkbox],input[type=range]'))canvas.focus({preventScroll:true})});
+ controller=input({settings:options,menu:{},unlock:soundOn,submit,navigate,fullscreen,suspend(){if(playing)run(false)}});
+}
+async function boot(){
+ document.querySelector('main').inert=true;document.querySelector('header').inert=true;
+ bio=await createBiology();await gallery.loadGallery(bio);wire();setup();
+ $('boot').hidden=true;document.querySelector('main').inert=false;document.querySelector('header').inert=false;
+ requestAnimationFrame(frame);
+}
+boot().catch(error=>{$('boot').textContent='Cannot load the lab: '+error.message;console.error(error)});

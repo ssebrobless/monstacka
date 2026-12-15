@@ -45,6 +45,8 @@ export const meal = s => Math.max(1, 3 - Math.floor(tier(s) / 5));
 export const active = s => (s.time < s.activeEnd ? s.activeId : -1);
 export const holdEnabled = s => (campaign(s) ? missions[s.config.room].hold : s.config.mode !== 'training' || !!s.config.assists);
 export const assistsOn = s => holdEnabled(s) && (campaign(s) || !!s.config.assists);
+// Lab-only opt-in: config.lab = { threshold: 2|3, policy: 'store'|'preserve' }. Absent for every real game.
+export const chargeNeed = s => (s.config.lab && s.config.lab.threshold === 2 ? 2 : 3);
 export const preview = s => (campaign(s) ? missions[s.config.room].preview : 5) + (active(s) === 2 ? 2 : 0);
 export const blind = (s, reduce = false) => s.vision > s.time && (reduce || Math.floor((s.vision - s.time) * 2) % 2 === 0);
 export const isSource = (s, x, y) => has(s, 5) && x === Math.floor(s.cols / 2) && y === s.rows - 2;
@@ -133,6 +135,7 @@ export function create(config = {}) {
     cells: [], owners: {}, nextOwner: 1, repairs: [], guard: [], claims: [],
     score: 0, lines: 0, drops: 0, time: 0, status: 'playing', reason: '',
     charge: 0, combo: 0, lastAssist: -99, activeId: -1, activeEnd: 0, affected: 0, recent: '',
+    ...(c.lab ? { storedAssist: -1 } : {}),
     turns: 0, penalty: 1, hunger: 0, spit: 0, vision: 0, boost: 0,
     boostAt: 20, claimAt: 10, visionAt: 12, spitAt: 15, guardElapsed: 0,
     fall: 0, ground: 0, lockResets: 0, warned: false, danger: false,
@@ -193,26 +196,74 @@ function claimOne(s, ev) {
 function relay(s) { return has(s, 0) && !has(s, 6); }
 function pressureActive(s) { return has(s, 6) || (relay(s) && s.boost > s.time); }
 
+function startRush(s, ev) {
+  s.boost = s.time + 11;
+  ev.push({ type: 'attack', id: 0, count: 11, text: 'rush' });
+}
+function startSpit(s, ev) {
+  s.spit = s.time + Math.min(8, 4 + tier(s) * 0.4);
+  s.charge = 0; s.activeId = -1; s.activeEnd = 0;
+  ev.push({ type: 'attack', id: 1, text: 'spit' });
+}
+function startVision(s, ev) {
+  s.vision = s.time + Math.min(7, 4 + tier(s) * 0.3);
+  ev.push({ type: 'attack', id: 4, text: 'vision' });
+}
+function markPenalty(s, ev) {
+  s.penalty = Math.max(0.25, 0.7 - tier(s) * 0.05);
+  ev.push({ type: 'attack', id: 2, text: 'prediction' });
+}
+function eatOne(s, ev) {
+  if (!s.cells.length) return false;
+  const top = Math.min(...s.cells.map(a => a.y));
+  const victim = pick(s, s.cells.filter(a => a.y === top)).owner;
+  s.cells = s.cells.filter(a => a.owner !== victim);
+  s.claims = s.claims.filter(b => b !== victim);
+  ev.push({ type: 'attack', id: 3, count: victim, text: 'hunger' });
+  return true;
+}
+
+// Lab hook: fire one enemy's effect right now, whether or not the mission runs it. Enemy clocks are untouched.
+export function fireEnemy(s, id, ev = []) {
+  if (s.status !== 'playing') return ev;
+  const warn = text => ev.push({ type: 'warning', id, text });
+  switch (id) {
+    case 0: startRush(s, ev); break;
+    case 1: startSpit(s, ev); break;
+    case 2:
+      if (s.penalty === 1) markPenalty(s, ev); else warn('Prediction: the current piece is already marked');
+      break;
+    case 3:
+      if (eatOne(s, ev)) prune(s); else warn('Hunger: no placed pieces to eat');
+      break;
+    case 4: startVision(s, ev); break;
+    case 5: {
+      const before = s.claims.length;
+      claimOne(s, ev);
+      if (s.claims.length === before) warn(before >= claimMax(s) ? `Claim: limit of ${claimMax(s)} reached` : 'Claim: no unclaimed piece touches the source or a claimed piece');
+      break;
+    }
+    case 6: pressureRow(s, ev, 'pressure'); break;
+    default: break;
+  }
+  return ev;
+}
+
 function enemyClocks(s, ev) {
   const t = s.time;
   if (has(s, 0) && t >= s.boostAt) {
-    s.boost = t + 11; s.boostAt = s.boost + 20;
-    ev.push({ type: 'attack', id: 0, count: 11, text: 'rush' });
+    startRush(s, ev); s.boostAt = s.boost + 20;
     if (relay(s)) s.guardElapsed = 0;
     // Rush in a room that also runs Guard Pressure brings an extra row immediately.
     if (has(s, 6) && !pressureRow(s, ev, 'rush')) return;
   }
-  if (has(s, 1) && t >= s.spitAt) {
-    s.spit = t + Math.min(8, 4 + tier(s) * 0.4); s.spitAt = s.spit + 15;
-    s.charge = 0; s.activeId = -1; s.activeEnd = 0;
-    ev.push({ type: 'attack', id: 1, text: 'spit' });
-  }
-  if (has(s, 4) && t >= s.visionAt) {
-    s.vision = t + Math.min(7, 4 + tier(s) * 0.3); s.visionAt = s.vision + 12;
-    ev.push({ type: 'attack', id: 4, text: 'vision' });
-  }
+  if (has(s, 1) && t >= s.spitAt) { startSpit(s, ev); s.spitAt = s.spit + 15; }
+  if (has(s, 4) && t >= s.visionAt) { startVision(s, ev); s.visionAt = s.vision + 12; }
   if (has(s, 5) && t >= s.claimAt) { claimOne(s, ev); s.claimAt += 10; }
-  while (s.guard.length && s.guard[0] <= t + 1e-9) removeGuard(s);
+  while (s.guard.length && s.guard[0] <= t + 1e-9) {
+    removeGuard(s);
+    if (s.config.lab) ev.push({ type: 'relief', id: 6, count: 0, text: 'expired' });
+  }
   if (relay(s) && s.boost <= t) s.guardElapsed = 0;
   if (pressureActive(s)) {
     const iv = guardInterval(s);
@@ -253,8 +304,12 @@ function resolveRows(s, ev) {
   let mult = 1;
   for (const a of s.cells) if (lines.includes(a.y)) mult = Math.min(mult, s.owners[a.owner].penalty);
   const alert = active(s) === 0 && filledRows(s) >= DANGER;
+  const relieved = s.spit > s.time;
   shiftCleared(s, lines);
-  if (s.guard.length) removeGuard(s);
+  if (s.guard.length) {
+    removeGuard(s);
+    if (s.config.lab) ev.push({ type: 'relief', id: 6, count: lines.length, text: 'clear' });
+  }
   if (s.spit > s.time) { s.spit = 0; s.spitAt = s.time + 15; }
   let cleared = lines.length;
   if (s.claims.length) {
@@ -265,41 +320,34 @@ function resolveRows(s, ev) {
   s.lines += cleared;
   s.score += Math.round(SCORE_TABLE[Math.min(4, cleared)] * mult * (alert ? 1.5 : 1)) + (active(s) >= 0 ? 200 * cleared : 0);
   ev.push({ type: 'clear', count: cleared, text: alert ? 'alert' : mult < 1 ? 'penalty' : '' });
+  if (relieved && s.config.lab) ev.push({ type: 'relief', id: 1, count: cleared, text: 'clear' });
   if (has(s, 3)) {
     s.hunger += cleared;
     while (s.hunger >= meal(s)) {
       s.hunger -= meal(s);
-      if (!s.cells.length) continue;
-      const top = Math.min(...s.cells.map(a => a.y));
-      const victim = pick(s, s.cells.filter(a => a.y === top)).owner;
-      s.cells = s.cells.filter(a => a.owner !== victim);
-      s.claims = s.claims.filter(b => b !== victim);
-      ev.push({ type: 'attack', id: 3, count: victim, text: 'hunger' });
+      eatOne(s, ev);
     }
   }
   prune(s);
   return cleared;
 }
 
-function resolveHold(s, id, ev) {
-  s.fromHold = false;
-  if (++s.charge < 3) return false;
-  s.charge = 0;
-  s.affected = 0; s.recent = '';
-  if (TIMED[id]) {
-    s.activeId = id; s.activeEnd = s.time + 8;
-    ev.push({ type: 'assist', id, count: 0, text: ABILITIES[id] });
-    return true;
-  }
-  if (id === 5) {
-    const g = grid(s);
-    for (let y = s.rows - 1; y >= 1 && !s.affected; y--) {
-      for (let x = 0; x < s.cols; x++) {
-        if (g[y * s.cols + x]) continue;
-        if (s.cells.some(a => a.x === x && a.y < y)) { s.repairs.push({ x, y, waste: false }); s.affected = 1; s.recent = 'HOLE SEALED'; break; }
-      }
+function findHole(s) {
+  const g = grid(s);
+  for (let y = s.rows - 1; y >= 1; y--) {
+    for (let x = 0; x < s.cols; x++) {
+      if (!g[y * s.cols + x] && s.cells.some(a => a.x === x && a.y < y)) return { x, y };
     }
-    if (!s.affected) s.recent = 'NO HOLES';
+  }
+  return null;
+}
+const hasTarget = (s, id) => (id === 5 ? findHole(s) !== null : s.repairs.some(b => b.waste));
+function applyEffect(s, id) {
+  s.affected = 0;
+  if (id === 5) {
+    const h = findHole(s);
+    if (h) { s.repairs.push({ x: h.x, y: h.y, waste: false }); s.affected = 1; s.recent = 'HOLE SEALED'; }
+    else s.recent = 'NO HOLES';
   } else {
     const limit = id === 3 ? 8 : 6;
     s.repairs = s.repairs.filter(b => {
@@ -308,6 +356,49 @@ function resolveHold(s, id, ev) {
     });
     s.recent = (id === 3 ? 'DIGEST' : 'BREAK') + ' · ' + s.affected;
   }
+  return s.affected;
+}
+const effectBonus = (id, n) => 150 + n * (id === 5 ? 120 : id === 3 ? 40 : 20);
+
+// Lab hook: apply a stored effect as soon as it has a valid target.
+export function releaseStored(s, ev = []) {
+  const id = s.storedAssist;
+  if (!(id >= 0) || TIMED[id] || s.status !== 'playing' || !assistsOn(s) || !hasTarget(s, id)) return ev;
+  const n = applyEffect(s, id);
+  s.storedAssist = -1;
+  s.score += effectBonus(id, n);
+  ev.push({ type: 'released', id, count: n, text: s.recent });
+  checkBoss(s, ev);
+  return ev;
+}
+
+function resolveHold(s, id, ev) {
+  s.fromHold = false;
+  const lab = s.config.lab, need = chargeNeed(s);
+  if (s.charge < need) s.charge++;
+  if (lab) ev.push({ type: 'charge', count: s.charge, id });
+  if (s.charge < need) return false;
+  s.affected = 0; s.recent = '';
+  if (TIMED[id]) {
+    s.charge = 0;
+    s.activeId = id; s.activeEnd = s.time + 8;
+    ev.push({ type: 'assist', id, count: 0, text: ABILITIES[id] });
+    return true;
+  }
+  const n = applyEffect(s, id);
+  if (lab && !n) {
+    // Nothing to act on yet: bank one effect, or keep the full charge for a later placement.
+    if (lab.policy === 'preserve' || s.storedAssist >= 0) {
+      s.recent = 'CHARGE KEPT';
+      ev.push({ type: 'preserved', id, count: s.charge, text: s.recent });
+    } else {
+      s.charge = 0; s.storedAssist = id;
+      s.recent = 'STORED · ' + ABILITIES[id];
+      ev.push({ type: 'stored', id, count: 1, text: s.recent });
+    }
+    return false;
+  }
+  s.charge = 0;
   ev.push({ type: 'assist', id, count: s.affected, text: s.recent });
   return true;
 }
@@ -391,7 +482,7 @@ function lockPiece(s, ev) {
   s.owners[owner] = { id: p.id, rot: p.rot, claimed: false, penalty: s.penalty };
   sh.cells.forEach(([i, j], source) => s.cells.push({ x: p.x + i, y: p.y + j, owner, source, i, j }));
   if (s.fromHold && s.spit <= s.time && assistsOn(s)) {
-    const trigger = s.charge === 2, danger = filledRows(s) >= DANGER;
+    const trigger = s.charge === chargeNeed(s) - 1 || (s.config.lab && s.charge >= chargeNeed(s)), danger = filledRows(s) >= DANGER;
     if (resolveHold(s, p.id, ev) && trigger) {
       s.combo = s.drops - s.lastAssist <= 6 ? s.combo + 1 : 1;
       s.lastAssist = s.drops;
@@ -408,6 +499,7 @@ function lockPiece(s, ev) {
     return;
   }
   resolveRows(s, ev);
+  if (s.config.lab) releaseStored(s, ev);
   checkBoss(s, ev);
   if (s.status !== 'playing') return;
   if (s.config.mode === 'sprint' && s.lines >= SPRINT_LINES) { win(s, ev, 'Sprint complete'); return; }
@@ -467,10 +559,7 @@ function press(s, key, ev) {
     case 'cw': case 'ccw': case 'flip': {
       s.inputs++;
       if (!rotatePiece(grid(s), s.cols, s.rows, p, ROTATE_TURN[key])) break;
-      if (has(s, 2) && ++s.turns > 4 && s.penalty === 1) {
-        s.penalty = Math.max(0.25, 0.7 - tier(s) * 0.05);
-        ev.push({ type: 'attack', id: 2, text: 'prediction' });
-      }
+      if (has(s, 2) && ++s.turns > 4 && s.penalty === 1) markPenalty(s, ev);
       afterMove(s);
       ev.push({ type: 'rotate', id: p.id, x: p.x, count: p.rot });
       break;
@@ -520,6 +609,7 @@ export function step(s, inputs = []) {
   const ev = [];
   if (s.status !== 'playing') return ev;
   s.tick++; s.time = s.tick / HZ;
+  if (s.config.lab && s.spit > 0 && s.time >= s.spit && (s.tick - 1) / HZ < s.spit) ev.push({ type: 'relief', id: 1, count: 0, text: 'expired' });
   const m = spec(s);
   for (const inp of inputs) {
     if (s.status !== 'playing') return ev;

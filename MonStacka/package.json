@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "lab": "vite --host 127.0.0.1 --port 5197 --open /lab.html",
     "build": "vite build",
     "test": "node --test tests/*.test.js",
     "desktop": "tauri build --no-bundle"

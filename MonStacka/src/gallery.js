@@ -6,6 +6,7 @@ let cols=10,rows=20,unit=35.5,scene='entry',floor=0,room=0,clock=0,reduce=false,
 const desk=()=>4;
 const titles=[["A Yucky Building","Guard Dog","Lock the Door Behind You","A Shared Dream"],["Unlocking Intelligence","Trial and Error","Thinking Outside the Box","Weathering the Storm"],["Development of Senses","The Cost of Success","Preparing for the Worst","Nose to the Grindstone"],["Teamwork","Waste Management","Identifying a Problem","Vigilance is Key","Knowing When to Let Go"],["Tethered Minds","Destruction","Creation"]];
 const attacks=['Adrenaline Rush','Sedating Spit','Calculated Prediction','Insatiable Hunger','Vision Loss','Resilient Cells','Guard Pressure'];
+export {attacks,floors};
 const floors=['Containment','Intelligence','Adaptation','Control','Integration'],rooms=[4,4,4,5,3],colors=['#ffc979','#97efaa','#91e6f3','#e2a1ff','#ff8869'],inks=[[132,161,183],[116,176,138],[122,173,189],[157,105,192],[189,92,75],[116,161,194],[154,94,188],[195,145,91]],settings={light:96,black:50,dither:98,color:65,wet:76,beat:78,echo:78};
 const surface=(w=W,h=H)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c},base=surface(),bg=base.getContext('2d',{willReadFrequently:true});
 function rect(c,x,y,w,h,fill,r=0,stroke='',lw=1){c.beginPath();c.roundRect(x,y,w,h,r);if(fill){c.fillStyle=fill;c.fill()}if(stroke){c.strokeStyle=stroke;c.lineWidth=lw;c.stroke()}}
@@ -714,13 +715,14 @@ export async function loadGallery(renderer){
  await Promise.all(Object.entries(photos).map(async ([key,url])=>{const photo=new Image();photo.src=url;await photo.decode();img[key]=photo}));
  await document.fonts.load('32px "Seb Hand"');prepareFeeds();
 }
+let labActivation=null;
 export function prepare(which,index,options,progress,size){
  scene=which;floor=+missions[index].id[0]-1;room=+missions[index].id[2]-1;
  done=rooms.map(()=>new Set());
  for(const id of progress.completed){const m=missions[id];done[+m.id[0]-1].add(+m.id[2]-1)}
  reduce=options.reduce;settings.dither=options.dither;focusFace=null;maskReady=false;paused=false;
  if(size){[cols,rows]=size;unit=Math.min(710/rows,420/cols)}
- hintUntil=flashUntil=0;impact=-1;breach=null;
+ hintUntil=flashUntil=0;impact=-1;breach=null;labActivation=null;
  const c=bg;c.fillStyle='#030407';c.fillRect(0,0,W,H);
  if(scene==='hall')hallPhoto(c);else cover(c,img[scene==='entry'?1:0],0,0,W,H,scene==='room'?.15:.5);
  if(scene==='room')deckPhoto(c);
@@ -734,6 +736,10 @@ export function targets(){return [...doors(),far].map(d=>({polygon:d.polygon,loc
 export function hallFrame(t,focus){clock=t;focusFace=focus===rooms[floor]?far:faces[focus];g.drawImage(base,0,0);breathe(g);hallLive(g);handText(g,`0${floor+1} / ${floors[floor]}`,36,62,46,'#f3e4cd','left');handText(g,`${done[floor].size} of ${rooms[floor]} rooms cleared`,36,106,33,'#9acfbf','left')}
 export function event(e,s){
  biology.event(e,s);
+ if(s.config.lab){
+  if(e.type==='assist')labActivation={id:e.id,until:s.time+1.4};
+  else if(e.type==='hold'||e.type==='charge'||e.type==='attack'&&e.id===1)labActivation=null;
+ }
  if(e.type==='lock')impact=s.time;
  if(['attack','assist','warning','training','clear'].includes(e.type)){
   const label=e.text||(e.type==='assist'?abilityNames[e.id]:e.type==='clear'?`${e.count} cleared`:attacks[e.id]);
@@ -784,9 +790,13 @@ function bonusPair(c,x,start){
  else if(locked&&spec.enemies.includes(6))bank(-1,'Pressure',['ROW IN '+warn,s.guard.length?'LIFT '+seconds(s.guard[0]-s.time):'HOLD LOCKED','CLEAR A ROW']);
  else if(locked)bank(-1,'Placement',['HOLD LOCKED',`${s.drops} PLACED`]);
  else if(s.spit>s.time)bank(-1,'Held assist',['BLOCKED',seconds(s.spit-s.time),'CLEAR A ROW']);
- else if(spec?.mute)bank(-1,'Held assist',['HINTS OFF']);
+ else if(labActivation&&clock<labActivation.until)bank(-1,'Held assist',[abilityNames[labActivation.id],`${s.config.lab.threshold} / ${s.config.lab.threshold}`,'ACTIVATED']);
+ else if(spec?.mute&&!s.config.lab)bank(-1,'Held assist',['HINTS OFF']);
  else if(!s.config.assists)bank(-1,'Placement',[mode==='training'?'PRACTICE':'CLASSIC',`${s.drops} PLACED`,'ASSISTS OFF']);
- else bank(-1,'Held assist',[holdId==null?'EMPTY':abilityNames[holdId],s.charge===2?'READY':`${s.charge} / 3`,s.fromHold?'PLACE NOW':s.swapped?'PLACE FIRST':'USE HOLD']);
+ else {
+  const goal=s.config.lab?.threshold??3;
+  bank(-1,'Held assist',[holdId==null?'EMPTY':abilityNames[holdId],`${s.charge} / ${goal}`,s.fromHold?(s.charge>=goal-1?'DROP TO FIRE':'PLACE NOW'):s.swapped?'PLACE FIRST':s.hold==null?'STORE':'RETRIEVE']);
+ }
  if(mode==='training'&&id===-1)bank(1,'Finesse',[`${s.streak} STREAK`,`${s.faults} FAULTS`]);
  else if(spec?.mute)bank(1,'Territory',[`${s.claims.length}/${claimMax(s)} CLAIMS`]);
  else if(locked||s.spit>s.time)bank(1,'Effect',spec?.enemies.includes(3)?['HUNGER',`${s.hunger}/${meal(s)} LINES`,'TOP AT RISK']:['SUPPRESSED']);
@@ -841,7 +851,7 @@ function cues(c,s,opts){
   rect(c,x+(s.piece.x+i)*u+1,y+(ghost+j)*u+1,u-2,u-2,echo?'#ffc67850':'#b2fcff12',3,echo?'#ffc36d':opts.contrast?'#fff':'#c2f5edab',opts.contrast||echo?3:1.4);
  }
  const campaign=s.config.mode==='campaign',spec=campaign?missions[s.config.room]:null;
- if(spec?.enemies.includes(5)){
+ if(spec?.enemies.includes(5)||s.claims.length){
   const sx=x+Math.floor(cols/2)*u,sy=y+h-u*2;
   rect(c,sx+2,sy+2,u-4,u-4,'#f5529440',6,'#f792b6',2);
   for(const cell of s.cells)if(s.owners[cell.owner]?.claimed){const a=x+cell.x*u,b=y+cell.y*u;rect(c,a+2,b+2,u-4,u-4,'#84214d52',4,'#ffadc9',2);path(c,[a+3,b+u-3,a+u-3,b+3],null,'#fff5ef',2)}

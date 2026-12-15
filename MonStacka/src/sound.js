@@ -210,14 +210,25 @@ export function createSound(initial={}){
         tone('sine',hz(b,-12),0,.3,.12);
         if(n>=4){tone('sawtooth',hz(b,24),0,.35,.04,.2);noise('highpass',3000,9000,.4,.05,.1)}
         break;}
+       case 'charge':tone('triangle',300+120*e.count,455+120*e.count,.12,.12);break;
+       case 'relief':noise('bandpass',1500,220,.3,.075);tone('sine',230,440,.18,.09);break;
+       case 'released':tone('triangle',470,940,.24,.12);break;
+       case 'stored':case 'preserved':tone('sine',440,330,.2,.1);break;
       case 'assist':
         if(!gate('assist',150))return;
-        tone('sine',880,1100,.09,.04);break;
+        if(e.id===1){tone('sine',620,220,.48,.14);tone('triangle',390,165,.6,.07,.08)}
+        else tone('sine',880,1100,.09,.04);
+        break;
       case 'attack':
         if(!gate('attack',160))return;
         noise('bandpass',300,3000,.25,.12);tone('sawtooth',120+id*8,50,.3,.11);tone('sine',70,40,.35,.2);break;
       case 'warning':{
         if(!gate('warn',500))return;
+        if(e.id===6&&e.text==='pressure'){
+          noise('bandpass',100,380,.65,.12);
+          tone('triangle',72,145,.45,.18);
+          break;
+        }
         const f=hz(330,id*1.5),rd=cfg.reduce;
         tone('triangle',f,f,.11,.1);tone('triangle',f*1.5,f*1.5,.11,.1,.14);
         if(!rd){tone('triangle',f,f,.11,.08,.32);tone('triangle',f*1.5,f*1.5,.14,.08,.46);noise('bandpass',f,f*2,.4,.025,0,3)}
