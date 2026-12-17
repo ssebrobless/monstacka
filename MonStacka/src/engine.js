@@ -372,9 +372,15 @@ export function releaseStored(s, ev = []) {
   return ev;
 }
 
+// Missing mask means an earlier replay, practice or a non-campaign mode.
+export const knownAssist = (s,id) => s.config.unlocked == null || !!(s.config.unlocked & (1 << id));
 function resolveHold(s, id, ev) {
   s.fromHold = false;
   const lab = s.config.lab, need = chargeNeed(s);
+  if (!knownAssist(s,id) && s.charge >= need-1) {
+    ev.push({type:'warning',id,text:'Charge saved'});
+    return false;
+  }
   if (s.charge < need) s.charge++;
   if (lab) ev.push({ type: 'charge', count: s.charge, id });
   if (s.charge < need) return false;

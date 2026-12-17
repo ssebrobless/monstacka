@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MonStacka · Development Lab</title>
+<link rel="icon" href="./assets/monster2.png">
 <link rel="stylesheet" href="./src/game.css"><link rel="stylesheet" href="./src/lab.css">
 </head>
 <body>
@@ -35,13 +36,18 @@
   <div class="tabs" role="group" aria-label="Tools"><button data-tab="abilities" aria-pressed="true">Abilities</button><button data-tab="board">Board</button><button data-tab="balance">Balance</button></div>
   <div class="scroll">
    <section id="abilities">
-    <h2>Chamber cues</h2>
-    <div class="group" id="style"><button value="mechanical">Mechanical</button><button value="biological">Biological</button><button value="hybrid" aria-pressed="true">Hybrid</button></div>
-    <p id="styleHelp">Hybrid shifts from steel to living tissue as you descend.</p>
+    <h2>Closed circulation</h2>
+    <div class="legend"><strong>Left · Hold</strong><strong>Right · Threats</strong><span>Retrieve and land to light one section from below.</span><span>Lights descend as danger builds. The arrow marks the priority vial.</span></div>
     <h2>Guided tests</h2>
+    <button id="lesson" class="example friend">Try paired lesson · selected monster</button>
+    <button class="example friend" id="holdDemo"><img src="./assets/monster4.png" alt=""><span><strong>Learn Hold</strong><small>Start empty · Practice swapping</small></span><i>▶</i></button>
     <button class="example enemy" id="pressure"><img src="./assets/monster6.png" alt=""><span><strong>Guard Pressure</strong><small>Aggraso · Watch the floor rise</small></span><i>▶</i></button>
     <button class="example friend" id="sedate"><img src="./assets/monster1.png" alt=""><span><strong>Sedate</strong><small>Lysergicada · Trigger a charged Hold</small></span><i>▶</i></button>
     <p id="guide">Pick a test to replay it from the same starting position.</p>
+    <label class="row">Music <input id="music" type="range" min="0" max="100"></label>
+    <p id="score">Play to hear the chapter score</p>
+    <h2>Upper-right monitor</h2>
+    <div class="group" id="layout"><button value="enemy" aria-pressed="true">Enemy first</button><button value="response">Action first</button></div>
     <hr>
     <h2>Manual triggers</h2>
     <select id="monster" aria-label="Monster"></select>
@@ -50,10 +56,14 @@
     <label class="row">Hold charge <select id="charge"></select></label>
     <button id="prime">Prepare next Hold</button>
     <p id="holdHelp"></p>
+    <p class="credits"><a href="./credits.html#equipment" target="_blank" rel="noopener">Equipment sources and credits</a></p>
    </section>
    <section id="board" hidden>
     <h2>Chamber size</h2><select id="size" aria-label="Board dimensions"></select><p>Changing dimensions restarts the room.</p>
     <h2>Next monster</h2><select id="next" aria-label="Next monster"></select><button id="queue">Put first in queue</button>
+    <h2>Living tissue</h2>
+    <label class="row">Extra eyes at joins<input type="checkbox" id="fusionEyes"></label>
+    <label class="row">Grid ripples<input type="checkbox" id="ripples"></label>
     <h2>Board setups</h2>
     <div class="setups" id="setups"><button value="empty">Empty</button><button value="low">Low stack</button><button value="half">Half full</button><button value="high">Danger zone</button><button value="broken">Torn pieces</button><button value="gap">Line clear</button></div>
     <p>Replaces the pile and pauses for inspection. For a line clear, drop the cyan piece into the gap.</p>

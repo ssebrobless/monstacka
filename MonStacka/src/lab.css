@@ -15,5 +15,7 @@ h2{margin:18px 0 10px;font-weight:600}.group button{padding:8px 2px;font-size:13
 body.clean main{display:block;padding:0}body.clean .bench,body.clean .viewport{height:100%;border:none;border-radius:0}body.clean header,body.clean aside,body.clean .bench>:not(.viewport){display:none}
 @media(max-width:1190px){.brand span{display:none}.transport{gap:5px}.transport button,.transport select{font-size:13px;padding:7px}.keys{display:none}main{gap:10px;padding:10px}}
 @media(max-height:770px){header{padding:7px 12px}.keys{display:none}.bench{gap:7px}main{padding:8px 10px}.history:not(.open) #log{height:54px}.example{padding:6px}h2{margin:12px 0 7px}.scroll{padding:0 12px 10px}}
+.legend{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;font-size:13px;color:var(--dim);border-block:1px solid var(--metal);padding:10px 0}.legend strong:first-child{color:var(--mint)}.legend strong+strong{color:var(--red)}
+.credits{padding:8px 0;color:var(--dim);font-size:13px}.credits a{color:var(--mint)}summary{cursor:pointer}
 @media(max-width:970px){header{flex-wrap:wrap;gap:7px}nav{order:3;width:100%}#room{flex:1;max-width:none}main{grid-template-columns:minmax(0,1fr) 286px}.scroll{padding:0 10px 10px}.historyTop{gap:6px}#stats{font-size:11px}}
 @media(max-width:760px){body:not(.clean){height:auto;overflow:auto}main{display:flex;flex-direction:column}.viewport{min-height:54vw}.scroll{overflow:visible}.brand img{width:112px}#state{display:none}.actions button{padding:6px}#signal{white-space:normal;width:max-content}}

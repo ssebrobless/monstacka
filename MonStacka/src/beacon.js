@@ -1,0 +1,139 @@
+import { parts } from './content.js';
+
+// A short articulated arm reaches in from the chamber wall and flashes the
+// photographed lamp (public/assets/equipment/beacon.png, left half dark, right
+// half lit) when an assist or enemy shot fires. It never covers the active piece.
+let lamp = null;
+let handle,screw;
+const HALF = 150; // dark frame 0..HALF, lit frame HALF..300 in the 300x42 photo
+export async function loadBeacon() {
+  if (lamp) return;
+  const im = new Image();
+  handle=new Image();screw=new Image();
+  im.src = './assets/equipment/beacon.png';
+  handle.src='./assets/equipment/rack.webp';screw.src='./assets/screw.png';
+  await Promise.all([im.decode(),handle.decode(),screw.decode()]);
+  lamp = im;
+}
+
+const clamp = (n, a = 0, b = 1) => Math.max(a, Math.min(b, n));
+const ease = n => 1 - (1 - n) * (1 - n) * (1 - n);
+const TOTAL = 1.15, OUT = .16, BACK = .78, FLASH0 = .12, FLASH1 = .62;
+let cache = { shot:null, side: 1, y: 0 };
+
+// Room (px from wall) the lamp can enter at height [y0,y1] before touching the piece.
+function room(piece, side, f, cell, y0, y1, gap) {
+  let limit = Infinity;
+  if (!piece) return limit;
+  const sh = parts[piece.id][piece.rot];
+  for (const [cx, cy] of sh.cells) {
+    const top = f.y + (piece.y + cy) * cell, bot = top + cell;
+    if (bot + gap <= y0 || top - gap >= y1) continue;
+    const left = f.x + (piece.x + cx) * cell, right = left + cell;
+    limit = Math.min(limit, side < 0 ? left - f.x - gap : f.x + f.w - right - gap);
+  }
+  return limit;
+}
+
+function pick(s, f, cell, lh, shot) {
+  if (cache.shot === shot) return cache;
+  const p = s.piece;
+  let side = shot.type === 'attack' ? 1 : -1, y = f.y + f.h * .35;
+  if (p) {
+    const sh = parts[p.id][p.rot];
+    const mid = p.x + sh.w / 2;
+    // Prefer the wall with more empty board beside the piece; keep assist on the
+    // left and enemy fire on the right unless the piece crowds that wall.
+    const crowded = side < 0 ? mid < s.cols * .3 : mid > s.cols * .7;
+    if (crowded) side = -side;
+    const top = f.y + p.y * cell, bot = top + sh.h * cell, mid_y = (top + bot) / 2;
+    const cands = [mid_y - lh / 2, top - lh - cell * .3, bot + cell * .3];
+    let best = -1, bestY = cands[0];
+    for (const c of cands) {
+      const yy = clamp(c, f.y + cell * .2, f.y + f.h - lh - cell * 2.2);
+      const r = room(p, side, f, cell, yy, yy + lh, cell * .2);
+      if (r > best) { best = r; bestY = yy; }
+      if (r >= cell * 1.1) break;
+    }
+    y = bestY;
+  }
+  cache = { shot, side, y };
+  return cache;
+}
+
+function rod(c, x0, y0, x1, y1, w) {
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 1;
+  c.save();
+  c.translate(x0, y0);
+  c.rotate(Math.atan2(dy, dx));
+  c.rotate(-Math.PI/2);
+  c.drawImage(handle,46,165,14,106,-w/2,0,w,len);
+  c.restore();
+}
+
+function joint(c, x, y, r) {
+  c.drawImage(screw,x-r,y-r,2*r,2*r);
+}
+
+export function drawBeacon(c, s, f, shot, reduce) {
+  if (!lamp || !shot) return;
+  const age = s.time - shot.at;
+  if (age < 0 || age > TOTAL) return;
+  const u = f.unit, cell = f.w / s.cols;
+  const lw = u * 1.65, lh = lw * 42 / HALF;
+  const { side, y } = pick(s, f, cell, lh, shot);
+
+  // Arm extension 0..1 (reduce motion: a still, fading peek with no travel).
+  let ext = reduce ? 1 : age < OUT ? ease(age / OUT) : age < BACK ? 1 : 1 - ease((age - BACK) / (TOTAL - BACK));
+  if(ext<=0)return;
+  const lit=reduce||age>FLASH0&&age<FLASH1;
+  const fade=clamp(Math.min(age/.11,(TOTAL-age)/.22));
+
+  const piece = s.piece;
+  const maxPeek = Math.min(u * 1.1, Math.max(0, room(piece, side, f, cell, y, y + lh, cell * .2)));
+  const reach = ext * (u * 1.9 + maxPeek); // anchor to lamp edge, peek = maxPeek at full reach
+  const wall = side < 0 ? f.x : f.x + f.w;
+  const ax = wall + side * u * 1.9; // anchor outside the chamber
+  const cy = y + lh / 2;
+  const tipX = ax - side * reach; // lamp's inner edge
+  // Elbow lifts while moving, straightens when extended.
+  const lift = reduce ? 0 : (1 - ext) * u * .9;
+  const ex = (ax + tipX) / 2, ey = cy - u * .55 - lift;
+
+  c.save();
+  c.globalAlpha = fade;
+  // Clip all bloom and linkage, not only the lamp, out of occupied cells.
+  c.beginPath();c.rect(0,0,c.canvas.width,c.canvas.height);
+  if(piece)for(const [dx,dy] of parts[piece.id][piece.rot].cells)
+    c.rect(f.x+(piece.x+dx)*cell,f.y+(piece.y+dy)*cell,cell,cell);
+  c.clip('evenodd');
+  c.imageSmoothingEnabled = true;
+  // Wall-mounted bracket, two segments, lamp cradle.
+  rod(c, ax, cy + u * .35, ex, ey, u * .22);
+  rod(c, ex, ey, tipX + side * u * .1, cy, u * .18);
+  joint(c, ax, cy + u * .35, u * .26);
+  joint(c, ex, ey, u * .2);
+  joint(c, tipX + side * u * .1, cy, u * .14);
+  // The lamp trails behind the tip, hanging on the arm so its face stays outward
+  // of the piece. Mirror for the right wall.
+  c.translate(tipX, cy);
+  c.scale(-side, 1); // photo faces +x; side<0 keeps it, side>0 mirrors
+  const sx = lit ? HALF + 2 : 0, sw = HALF - 2;
+  const dw = lw * sw / (HALF - 2);
+  if (lit) {
+    const g = c.createRadialGradient(-dw * .5, 0, 2, -dw * .5, 0, lw * 1.1);
+    g.addColorStop(0,shot.type==='attack'?'#ff613eb0':'#62ffd4ac');g.addColorStop(1,'#0000');
+    c.globalCompositeOperation = 'lighter';
+    c.fillStyle = g;
+    c.fillRect(-dw * .5 - lw * 1.1, -lw * 1.1, lw * 2.2, lw * 2.2);
+    c.globalCompositeOperation = 'source-over';
+  }
+  c.drawImage(lamp, sx, 0, sw, 42, -dw, -lh / 2, dw, lh);
+  if(lit){
+    c.fillStyle=shot.type==='attack'?'#ff58398a':'#48ffc680';
+    c.fillRect(-dw,-lh/2,dw,lh);
+  }
+  c.strokeStyle = '#161818'; c.lineWidth = Math.max(1, u * .05);
+  c.strokeRect(-dw, -lh / 2, dw, lh);
+  c.restore();
+}

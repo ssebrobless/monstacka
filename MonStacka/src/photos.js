@@ -1,4 +1,10 @@
 export const photos={
+  "rack": "./assets/equipment/rack.webp",
+  "fan": "./assets/equipment/fan.webp",
+  "steam": "./assets/equipment/steam.webp",
+  "slide": "./assets/equipment/slide.webp",
+  "growth": "./assets/equipment/growth.webp",
+  "fronds": "./assets/equipment/fronds.webp",
   "0": "./assets/0.jpg",
   "1": "./assets/1.jpg",
   "3": "./assets/3.png",

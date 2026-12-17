@@ -1,0 +1,7 @@
+[
+  {"name":"Rubber & Glass", "file":"rubber", "start":2.648, "beats":60, "bpm":101},
+  {"name":"Relay Logic", "file":"relay", "start":0.145, "beats":52, "bpm":100},
+  {"name":"Molt Circuit", "file":"molt", "start":0.448, "beats":56, "bpm":110},
+  {"name":"Redline Valve", "file":"redline", "start":0.426, "beats":56, "bpm":110},
+  {"name":"Creep Machine", "file":"creep", "start":0.065, "beats":48, "bpm":101}
+]

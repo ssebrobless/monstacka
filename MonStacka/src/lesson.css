@@ -1,0 +1,9 @@
+.lesson{position:absolute;z-index:4;top:26%;width:26%;left:4%;padding:1.35cqw;background:linear-gradient(130deg,#111d1ffb,#070e12f5);border:1px solid #627270;border-top:4px solid var(--cue);box-shadow:0 1cqw 4cqw #0009;color:#fff5df;--cue:#ffba86;font:1.34cqw/1.32 'Segoe UI',sans-serif}
+.lesson[data-side=friend]{left:auto;right:4%;--cue:#9eedcd}
+.lesson header{display:flex;align-items:center;gap:1cqw;color:var(--cue);font: bold 1.25cqw Consolas,monospace;text-transform:uppercase}
+.lesson img{width:5cqw;height:4.5cqw;object-fit:contain}
+.lesson strong{font:2.25cqw/1.15 'Seb Hand',sans-serif;display:block;margin:.9cqw 0 .5cqw}
+.lesson p{margin:0 0 1.1cqw;min-height:5.3cqw}
+.lesson button{display:block;width:100%;border:0;padding:.65cqw;background:var(--cue);color:#091513;font-weight:650;border-radius:.25cqw}
+.lesson .skip{font-size:1.08cqw;padding-bottom:0;background:none;color:#b9c7c6}
+.lesson button:hover{filter:brightness(1.18)}

@@ -2,16 +2,22 @@ import {missions, names, sizes} from './content.js';
 import {create, step, HZ, active, guardInterval, ABILITIES} from './engine.js';
 import {createBiology} from './biology.js';
 import {createSound} from './sound.js';
+import {scoreEnding} from './ending.js';
 import {defaults} from './profile.js';
 import {input} from './input.js';
 import * as gallery from './gallery.js';
 import {createCues} from './lab-cues.js';
+import {createDock} from './docking.js';
+import {createLabAudio} from './lab-audio.js';
 import {populate, forceNext, prime, triggerAssist, triggerEnemy} from './lab-sim.js';
 
 const $=id=>document.getElementById(id);
 const canvas=$('screen'), ctx=canvas.getContext('2d'), film=$('film');
-const options={...defaults,reduce:matchMedia('(prefers-reduced-motion: reduce)').matches};
-const sound=createSound(options), cues=createCues();
+const dock=createDock(ctx);
+const options={...defaults,labBench:true,contrast:true,fusionEyes:true,ripples:true,reduce:matchMedia('(prefers-reduced-motion: reduce)').matches};
+const sound=createSound(options), cues=createCues(),equipmentAudio=createLabAudio();
+const mixEnding=scoreEnding(film,options);
+const syncAudio=()=>equipmentAudio.sync(playing&&scene==='room',muted,Number($('rate').value));
 // This document has its own module graph. Reset edited missions from the untouched
 // catalog on every room change. Never load a player profile or write game records.
 const catalog=structuredClone(missions), freePass={completed:missions.map((_,i)=>i)};
@@ -23,8 +29,7 @@ const help=[
 ];
 const threats=['Boost enemy difficulty and pressure.','Cancel charge and block assists. Clear a line to recover.','Cut the marked piece’s line value.','Eat a monster at the top of the stack.','Dim the pile temporarily.','Stitch a monster next to the source. Clear another line to free it.','Raise the floor. Clear a line or wait 6 seconds to release it.'];
 const guide={pressure:'Watch the warning on the right. When the floor rises, press Space to clear the gap and release the row.',sedate:'Press Space to land Lysergicada. Watch the charge discharge and the next monster slow down for 8 seconds.',normal:'Pick a test to replay it from the same starting position. Tests replace the current pile.'};
-const styleHelp={mechanical:'Steel gauges and segmented lamps on every floor.',biological:'Living tissue on every floor. Look for contractions before the attack.',hybrid:'Hybrid shifts from steel to living tissue as you descend.'};
-let bio,controller,s,scene='room',index=0,style='hybrid',playing=false,unlocked=false,muted=false;
+let bio,controller,s,scene='room',index=0,playing=false,unlocked=false,muted=false;
 let age=0,last=0,lag=0,dirty=true,field,doors,focus=0,signalTimer,patch={};
 const keys=[],lights=new Map();
 const down=k=>lights.get(k)>s.tick;
@@ -51,11 +56,14 @@ function release(){
  for(const k of ['left','right','soft'])if(s.keys[k])keys.push('-'+k);
 }
 function run(on){
+ if(on)dock.finish();
  if(scene==='room'&&s.status!=='playing')on=false;
  if(!on)release();
  playing=on;last=performance.now();lag=0;dirty=true;
  $('play').textContent=on?'Pause':'Play';$('state').textContent=on?'Live':'Paused';$('state').classList.toggle('live',on);
  sound.pause(!on);
+ syncAudio();
+ if(!on||scene!=='room')musicReadout(null);
  if(scene==='film'){
   if(on)film.play().catch(()=>{if(scene==='film'&&playing){run(false);signal('Click Play to start the film')}});
   else film.pause();
@@ -63,10 +71,12 @@ function run(on){
  if(document.body.classList.contains('clean')&&scene==='room'&&s.status==='playing')signal(on?'':'Paused · P to resume · V for tools',0);
 }
 function switchScene(to){
+ dock.finish();
  release();film.pause();scene=to;age=0;signal('');$('enter').hidden=true;$('endTitle').hidden=true;
  $('hall').textContent=to==='hall'?'Chamber':'Hallway';$('ending').textContent=to==='film'?'Return':'Ending';
  $('step').disabled=to!=='room';$('door').disabled=to!=='room';$('play').disabled=['door','end'].includes(to);
  $('screen').style.cursor=to==='hall'||to==='door'?'pointer':'default';
+ equipmentAudio.reset();
  sound.pause(true);sound.scene(to==='hall'?'hall':to==='film'?'film':'room',floorOf(index));
 }
 function prepare(){
@@ -81,7 +91,7 @@ function setup(i=index,example='normal'){
  missions[index]=catalog[index];index=i;
  const spec=missions[i]={...catalog[i],...patch};
  if(example==='pressure')spec.enemies=[6];
- if(example==='sedate'){spec.enemies=[];spec.hold=true;spec.mute=false}
+ if(example==='sedate'||example==='training'){spec.enemies=[];spec.hold=true;spec.mute=false}
  switchScene('room');destinations();
  const lab={threshold:Number($('threshold').value),policy:$('policy').value};
  s=create({mode:'campaign',room:i,size:Number($('size').value),assists:true,seed:17,lab});
@@ -99,6 +109,7 @@ function setup(i=index,example='normal'){
  if(example==='normal')note(`Threats: ${spec.enemies.map(id=>gallery.attacks[id]).join(' · ')||'None'}`,'enemy');
  if(example==='sedate')events(step(s,['hold']));
  update();draw();
+ if(example==='normal')dock.begin(field,options.reduce);
 }
 function jump(i){patch={};select('preset','original');setup(i)}
 function ensureRoom(){if(scene!=='room'||s.status!=='playing')setup()}
@@ -112,11 +123,23 @@ function example(which){
  setup(index,which);start();
  if(which==='sedate')note('Press Space to activate Sedate','friend');
 }
+const equipmentSounds=new Set(['charge','relief','released','stored','preserved','hold']);
 function events(batch){
  for(const e of batch){
-  gallery.event(e,s);sound.event(e);cues.event(e,s);
+  const cue=e.type==='warning'&&['Hold locked','Place before swapping'].includes(e.text)?{type:'denied',id:s.piece.id,text:e.text}:e;
+  gallery.event(e,s);
+  if(e.type==='hold'){
+   const incoming=batch[batch.indexOf(e)+1];
+   const swap=s.fromHold||batch.some(item=>item.type==='lock');
+   equipmentAudio.event(swap?{type:'swapIn',id:incoming.id}:e,s);
+   note(`${names[e.id]} stored · ${names[incoming.id]} ${swap?'retrieved':'from queue'}`,'friend');
+  }else equipmentAudio.event(cue,s);
+  cues.event(cue,s);
+  // Keep monster voices and board movement, but don't layer the old interface
+  // tones on top of the new valve, charge and pressure recordings.
+  const equipment=equipmentSounds.has(e.type)||((e.type==='warning'||e.type==='attack')&&e.id===6)||(e.type==='assist'&&e.id===1);
+  sound.event(e,!equipment);
   switch(e.type){
-   case 'hold':note(`${names[e.id]} stored${s.fromHold||batch.some(item=>item.type==='lock')?' · '+names[batch.find(item=>item.type==='spawn').id]+' retrieved':' · place the new piece first'}`);break;
    case 'lock':note(`${names[e.id]} landed`);break;
    case 'clear':note(`${e.count} line${e.count===1?'':'s'} cleared · score ${s.score}`,'friend');break;
    case 'charge':note(`Hold charged · ${e.count} / ${s.config.lab.threshold}`,'friend');break;
@@ -153,10 +176,38 @@ function update(){
  const msg=locked?'Hold locked in this room. Enable it under Balance.':s.spit>s.time?'Assists blocked. Clear a line to recover.':s.storedAssist>=0?`${ABILITIES[s.storedAssist]} is waiting for a target.`:s.fromHold?`Land ${names[s.piece.id]} to ${s.charge>=s.config.lab.threshold-1?'activate '+ABILITIES[s.piece.id]:'gain a charge'}.`:s.swapped?'Place this piece before swapping again.':s.hold===null?'C stores a monster. Retrieve it later and land it to earn a charge.':`C retrieves ${names[s.hold]}. ${help[s.hold]}`;
  if($('holdHelp').textContent!==msg)$('holdHelp').textContent=msg;
 }
+let lastTempo=0,lastRows=0,lastFriendly=-1,lastHostile=-1,lastBreak=false,lastTrack;
+function musicReadout(score){
+ const bpm=score?.bpm??0,friend=score?.friendly??0,enemy=score?.hostile??0;
+ const rest=!!score?.break;
+ const rows=score?.rowsPerMinute??0;
+ if(lastTempo!==bpm||lastRows!==rows||lastFriendly!==friend||lastHostile!==enemy||lastBreak!==rest||lastTrack!==score?.track){
+  lastTrack=score?.track;
+  lastRows=rows;
+  lastBreak=rest;
+  lastTempo=bpm;lastFriendly=friend;lastHostile=enemy;
+  const layers=[lastTrack||$('floor').selectedOptions[0].textContent,`${bpm} BPM · ${rows} rows/min`];
+  if(rest)layers.push('Clear break');
+  if(friend)layers.push('Assist: '+ABILITIES.filter((_,i)=>friend&(1<<i)).join(', '));
+  if(enemy)layers.push('Threat: '+gallery.attacks.filter((_,i)=>enemy&(1<<i)).join(', '));
+  $('score').textContent=bpm?layers.join(' · '):playing?'Music off':'Play to hear the chapter score';
+ }
+}
 function draw(){
+ dock.finish();
  if(scene==='room'){
+  options.readout=cues.readout(s);
+  if(playing){
+   const score=sound.score(s,Number($('rate').value));
+   const audible=muted||!options.music?null:score;
+   musicReadout(audible);
+   if(!options.reduce)options.readout.rhythm=audible;
+   equipmentAudio.update(s);
+   if(options.readout.ended)equipmentAudio.event({type:'waveEnd'},s);
+   if(options.readout.alarm!=null)equipmentAudio.event({type:'alarm',id:options.readout.alarm},s);
+  }
   gallery.matchFrame(s,options,down,sound.voice,!playing);
-  if(s.status==='playing')cues.draw(ctx,s,field,style,options.reduce);
+  cues.draw(ctx,s,field,options.reduce,options.dither);
   update();
  }else if(scene==='hall')gallery.hallFrame(age,focus);
  else if(scene==='exit'&&gallery.exitFrame(age)){
@@ -176,6 +227,7 @@ function frame(now){
   }
  }
  if(playing||dirty)draw();
+ else if(dock.moving)dock.paint(now);
  requestAnimationFrame(frame);
 }
 function hall(){
@@ -195,11 +247,14 @@ function hit(e){
 }
 function exitRoom(){
  // Capture only settled tissue for the drain, not the active monster or test overlay.
- gallery.matchFrame({...s,status:'won'},options,down,sound.voice,true);
+ options.readout=cues.readout(s);
+ const settled={...s,status:'won'};
+ gallery.matchFrame(settled,options,down,sound.voice,true);
+ cues.draw(ctx,settled,field,options.reduce,options.dither);
  gallery.beginExit(s);switchScene('exit');run(true);
 }
 function ending(){
- switchScene('film');film.currentTime=0;film.playbackRate=Number($('rate').value);film.muted=muted;film.volume=.55;run(true);
+ switchScene('film');film.currentTime=0;film.playbackRate=Number($('rate').value);film.muted=muted;film.volume=options.master*options.effects/10000;run(true);
 }
 film.onended=()=>{switchScene('end');run(false);$('endTitle').hidden=false;$('endTitle').style.opacity=1;$('enter').hidden=false;$('enter').textContent='Return to chamber'};
 function describe(){
@@ -257,7 +312,10 @@ function wire(){
  $('view').onclick=clean;$('play').onclick=toggle;$('hall').onclick=()=>scene==='hall'?setup():hall();
  $('audio').onclick=()=>{muted=!muted;sound.set({master:muted?0:options.master});film.muted=muted;$('audio').textContent=muted?'Sound off':'Sound on';$('audio').setAttribute('aria-pressed',String(!muted));if(!muted)soundOn()};
  $('step').onclick=()=>{run(false);for(let i=0;i<HZ/10&&scene==='room'&&s.status==='playing';i++)tick()};
- $('rate').onchange=()=>{film.playbackRate=Number($('rate').value)};
+ $('audio').addEventListener('click',syncAudio);
+ $('music').value=options.music;
+ $('music').oninput=()=>{options.music=Number($('music').value);sound.set({music:options.music});mixEnding()};
+ $('rate').onchange=()=>{film.playbackRate=Number($('rate').value);syncAudio()};
  $('door').onclick=exitRoom;$('enter').onclick=enterDoor;$('ending').onclick=()=>scene==='film'?setup():ending();
  $('expand').onclick=()=>{const open=$('log').parentElement.classList.toggle('open');$('expand').textContent=open?'Collapse':'Expand';$('expand').setAttribute('aria-expanded',String(open))};
  canvas.onpointermove=e=>{if(scene==='hall'){const i=hit(e);if(i>=0){focus=i;dirty=true}}};
@@ -270,7 +328,16 @@ function wire(){
   for(const t of tabs){$(t.dataset.tab).hidden=tab!==t;t.setAttribute('aria-pressed',String(t===tab))}
   document.querySelector('.scroll').scrollTop=0;
  };
- for(const b of $('style').children)b.onclick=()=>{style=b.value;select('style',style);$('styleHelp').textContent=styleHelp[style];dirty=true};
+ const lessonLabel=()=>$('lesson').textContent=`Practice both sides · ${names[Number($('monster').value)]}`;
+ $('monster').addEventListener('change',lessonLabel);lessonLabel();
+ $('lesson').onclick=()=>{location.href=`./?lesson=${$('monster').value}`};
+ $('holdDemo').onclick=()=>{
+  setup(index,'training');
+  forceNext(s,1);$('log').replaceChildren();
+  $('guide').textContent='C stores the falling monster. Space lands its replacement. Press C again to retrieve your stored monster, then Space to earn a dose.';
+  note('Hold training · press C to store '+names[s.piece.id]);dirty=true;
+ };
+ for(const b of $('layout').children)b.onclick=()=>{select('layout',b.value);options.actionFirst=b.value==='response';dirty=true};
  $('pressure').onclick=()=>example('pressure');$('sedate').onclick=()=>example('sedate');
  $('assist').onclick=()=>manual(triggerAssist);$('attack').onclick=()=>manual(triggerEnemy);
  $('prime').onclick=()=>{ensureRoom();run(false);prime(s,monster());cues.reset();prepare();note(`${names[monster()]} ready · C retrieves, Space activates`,'friend')};
@@ -287,7 +354,12 @@ function wire(){
  }
  for(const b of $('setups').children)b.onclick=()=>pile(b.value);
  $('waste').onclick=()=>pile('waste');
+ $('contrast').checked=options.contrast;
  $('reduce').checked=options.reduce;$('dither').value=options.dither;$('amount').textContent=options.dither+'%';
+ for(const key of ['fusionEyes','ripples']){
+  $(key).checked=options[key];
+  $(key).onchange=()=>{options[key]=$(key).checked;dirty=true};
+ }
  for(const k of ['reduce','contrast','dither'])$(k).onchange=()=>{
   options[k]=k==='dither'?Number($(k).value):$(k).checked;$('amount').textContent=options.dither+'%';sound.set(options);if(muted)sound.set({master:0});
   if(scene==='room'||scene==='hall')prepare();else setup();
@@ -313,7 +385,7 @@ function wire(){
 }
 async function boot(){
  document.querySelector('main').inert=true;document.querySelector('header').inert=true;
- bio=await createBiology();await gallery.loadGallery(bio);wire();setup();
+ [bio]=await Promise.all([createBiology(),cues.load()]);await gallery.loadGallery(bio);wire();setup();
  $('boot').hidden=true;document.querySelector('main').inert=false;document.querySelector('header').inert=false;
  requestAnimationFrame(frame);
 }

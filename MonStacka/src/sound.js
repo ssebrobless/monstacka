@@ -1,6 +1,8 @@
 import {letters} from './content.js';
+import {createScore} from './score.js';
+import tracks from './tracks.json' with {type:'json'};
 
-// Web Audio mix: original BGM + 34 monster recordings + generated SFX/ambience.
+// Web Audio mix: title and chapter loops, 34 monster recordings and live cues.
 // Monster ids are 0-based indexes into content.js `letters` (I T O S L J Z).
 const BASE='./audio/';
 // Per-character envelope: neutral cap (s), attack, release, gain
@@ -21,12 +23,18 @@ const vol=v=>{v=clamp((+v||0)/100,0,1);return v*v};
 
 export function createSound(initial={}){
   let cfg={master:80,music:70,effects:80,voices:80,ambient:60,reduce:false,...initial};
-  let ctx=null,master,comp,musicBus,musicLP,fxBus,voiceBus,ambBus,analyser,anaBuf;
+  let ctx=null,master,comp,musicBus,musicLP,musicDuck,fxBus,alertBus,voiceBus,ambBus,analyser,anaBuf;
+  // Routing target for urgent cues (bypasses the busy-effects compressor) and recent-event density.
+  let outBus=null;const recent=[];let lastNeutralAt=-1e9,lastImpactAt=-1e9;
   let loading=null,loaded=false;
   const buf={neutral:[],impact:[]};let bgm=null,noiseBuf=null;
+  const records=[];
   let scene='home',floor=0,paused=false,stopped=false;
-  let music=null,musicOffset=null;
-  let amb=null;
+  let music=null,musicOffset=0;
+  let amb=null,score=null,scoreOn=false;
+  // Instant effects can arrive before the first audio frame. Keep them until
+  // the transport takes the next frame, independent of one-shot sound effects.
+  let accents=0,cleared=0;
   let neutral=null,impact=null,pendingSpawn=null,pendingImpact=null;
   const last={};let nowActive=0,lastLevel=0,lvT=0;
   const rr={neutral:[0,0,0,0,0,0,0],impact:[0,0,0,0,0,0,0]};
@@ -39,13 +47,19 @@ export function createSound(initial={}){
     if(ctx)return;
     ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
     master=ctx.createGain();comp=ctx.createDynamicsCompressor();
-    comp.threshold.value=-14;comp.knee.value=18;comp.ratio.value=4;comp.attack.value=.004;comp.release.value=.2;
+    comp.threshold.value=-18;comp.knee.value=20;comp.ratio.value=5;comp.attack.value=.006;comp.release.value=.25;
     master.connect(comp);comp.connect(ctx.destination);
     musicLP=ctx.createBiquadFilter();musicLP.type='lowpass';musicLP.frequency.value=18000;
-    musicBus=ctx.createGain();musicBus.connect(musicLP);musicLP.connect(master);
-    fxBus=ctx.createGain();fxBus.connect(master);
+    musicBus=ctx.createGain();musicDuck=ctx.createGain();musicBus.connect(musicLP);musicLP.connect(musicDuck);musicDuck.connect(master);
+    // Effects get their own fast compressor so rapid stacking glues together instead of piling up.
+    const fxComp=ctx.createDynamicsCompressor();
+    fxComp.threshold.value=-24;fxComp.knee.value=10;fxComp.ratio.value=6;fxComp.attack.value=.003;fxComp.release.value=.14;
+    fxBus=ctx.createGain();fxBus.connect(fxComp);fxComp.connect(master);
+    alertBus=ctx.createGain();alertBus.connect(master);
+    const vComp=ctx.createDynamicsCompressor();
+    vComp.threshold.value=-22;vComp.knee.value=8;vComp.ratio.value=8;vComp.attack.value=.004;vComp.release.value=.18;
     voiceBus=ctx.createGain();analyser=ctx.createAnalyser();analyser.fftSize=512;anaBuf=new Float32Array(512);
-    voiceBus.connect(analyser);voiceBus.connect(master);
+    voiceBus.connect(analyser);voiceBus.connect(vComp);vComp.connect(master);
     ambBus=ctx.createGain();ambBus.connect(master);
     // shared 2 s brown-ish noise
     noiseBuf=ctx.createBuffer(1,ctx.sampleRate*2,ctx.sampleRate);
@@ -64,8 +78,9 @@ export function createSound(initial={}){
     else master.gain.setTargetAtTime(vol(cfg.master),at,tc);
     musicBus.gain.setTargetAtTime(vol(cfg.music)*.7*(s?s.m:0)*duck,at,tc*2);
     musicLP.frequency.setTargetAtTime(paused?700:(s?s.lp:18000),at,.25);
-    fxBus.gain.setTargetAtTime(vol(cfg.effects)*(cfg.reduce?.7:1),at,tc);
-    voiceBus.gain.setTargetAtTime(vol(cfg.voices)*1.2,at,tc);
+    fxBus.gain.setTargetAtTime(vol(cfg.effects)*(cfg.reduce?.7:1)*.8,at,tc);
+    alertBus.gain.setTargetAtTime(vol(cfg.effects)*(cfg.reduce?.7:1),at,tc);
+    voiceBus.gain.setTargetAtTime(vol(cfg.voices)*.85,at,tc);
     ambBus.gain.setTargetAtTime(vol(cfg.ambient)*.5*(s?s.a:0)*(paused?.3:1),at,tc*2);
   }
 
@@ -82,6 +97,11 @@ export function createSound(initial={}){
         }
       });
       jobs.push(dec(BASE+'monstacka-bgm.ogg').then(b=>{bgm=b}));
+      for(const [i,{file}] of tracks.entries()){
+        jobs.push(dec(BASE+file+'.ogg').then(b=>{
+          if(b)records[i]=b;
+        }));
+      }
       await Promise.all(jobs);
       loaded=true;
       if(pendingImpact!==null)playVoice(pendingImpact,'impact');
@@ -101,12 +121,11 @@ export function createSound(initial={}){
   // ---------- music ----------
   function syncMusic(){
     if(!ctx||!bgm)return;
-    const want=scene!=='film'&&!stopped;
+    const want=scene!=='film'&&scene!=='end'&&!stopped;
     if(want&&!music){
-      if(musicOffset==null)musicOffset=(Math.random()*bgm.duration*.5)||0;
       const src=ctx.createBufferSource(),g=ctx.createGain();
       src.buffer=bgm;src.loop=true;src.connect(g);g.connect(musicBus);
-      g.gain.setValueAtTime(0,t());g.gain.linearRampToValueAtTime(1,t()+1.2);
+      g.gain.setValueAtTime(0,t());g.gain.linearRampToValueAtTime(scoreOn?0:1,t()+1.2);
       src.start(0,musicOffset%bgm.duration);
       music={src,g,t0:t(),off:musicOffset%bgm.duration};
     }else if(!want&&music){
@@ -116,6 +135,22 @@ export function createSound(initial={}){
       try{m.src.stop(t()+.3)}catch{}
     }
   }
+
+  function duck(on){
+    if(on===scoreOn)return;scoreOn=on;
+    if(!music)return;
+    const p=music.g.gain,n=t();
+    if(p.cancelAndHoldAtTime)p.cancelAndHoldAtTime(n);else p.cancelScheduledValues(n);
+    p.setTargetAtTime(on?0:1,n,on?.35:.7);
+  }
+  // Brief dip of the music under foreground hits so they stay readable without pumping.
+  function dip(depth,hold){
+    if(!ctx||!musicDuck)return;
+    const p=musicDuck.gain,n=t();
+    if(p.cancelAndHoldAtTime)p.cancelAndHoldAtTime(n);else p.cancelScheduledValues(n);
+    p.setTargetAtTime(depth,n,.02);p.setTargetAtTime(1,n+hold,.3);
+  }
+  function endScore(off){if(score)score.hold();if(off)duck(false)}
 
   // ---------- ambience ----------
   function syncAmbience(){
@@ -158,52 +193,70 @@ export function createSound(initial={}){
 
   // ---------- generated SFX ----------
   function tone(type,f0,f1,dur,v,when=0,dest){
-    if(nowActive>16)return;
+    if(nowActive>(outBus?20:14))return;
     const at=t()+when,o=ctx.createOscillator(),g=ctx.createGain();
     o.type=type;o.frequency.setValueAtTime(f0,at);
     if(f1&&f1!==f0)o.frequency.exponentialRampToValueAtTime(f1,at+dur);
     g.gain.setValueAtTime(.0001,at);g.gain.exponentialRampToValueAtTime(Math.max(.0002,v),at+Math.min(.008,dur*.3));
     g.gain.exponentialRampToValueAtTime(.0001,at+dur);
-    o.connect(g);g.connect(dest||fxBus);nowActive++;
+    o.connect(g);g.connect(dest||outBus||fxBus);nowActive++;
     o.onended=()=>{nowActive--;g.disconnect()};
     o.start(at);o.stop(at+dur+.03);
   }
   function noise(type,f0,f1,dur,v,when=0,q=.8){
-    if(nowActive>16)return;
+    if(nowActive>(outBus?20:14))return;
     const at=t()+when,s=ctx.createBufferSource(),flt=ctx.createBiquadFilter(),g=ctx.createGain();
     s.buffer=noiseBuf;flt.type=type;flt.Q.value=q;
     flt.frequency.setValueAtTime(f0,at);if(f1&&f1!==f0)flt.frequency.exponentialRampToValueAtTime(f1,at+dur);
     g.gain.setValueAtTime(.0001,at);g.gain.exponentialRampToValueAtTime(Math.max(.0002,v),at+Math.min(.01,dur*.3));
     g.gain.exponentialRampToValueAtTime(.0001,at+dur);
-    s.connect(flt);flt.connect(g);g.connect(fxBus);nowActive++;
+    s.connect(flt);flt.connect(g);g.connect(outBus||fxBus);nowActive++;
     s.onended=()=>{nowActive--;g.disconnect()};
     s.start(at,Math.random()*1.5,dur+.03);
   }
   const NOTES=[0,4,7,12,16,19,24];
   const hz=(base,semi)=>base*Math.pow(2,semi/12);
 
+  const URGENT=new Set(['warning','attack','lose','win','charge','relief','released','assist']);
   function sfx(e){
+    const urgent=URGENT.has(e.type);
+    outBus=urgent?alertBus:null;
+    try{sfxInner(e)}finally{outBus=null}
+  }
+  // Dense stacking: routine cues thin out as recent event density rises; urgent cues always pass.
+  function busy(){
+    const n=performance.now();
+    while(recent.length&&n-recent[0]>500)recent.shift();
+    return recent.length;
+  }
+  function sfxInner(e){
     const id=Number.isFinite(e.id)?e.id:0;
+    const routine=e.type==='move'||e.type==='rotate'||e.type==='hold'||e.type==='spawn'||e.type==='lock'||e.type==='training';
+    const dens=busy();
+    if(routine&&dens>=7&&e.type!=='lock')return;
+    if(routine||e.type==='drop')recent.push(performance.now());
     switch(e.type){
       case 'move':
-        if(!gate('move',32)||nowActive>8)return;
-        tone('triangle',240,200,.035,.06);noise('bandpass',1800,900,.02,.02);break;
+        if(!gate('move',45)||nowActive>6||dens>=4)return;
+        tone('triangle',240,200,.035,.045);break;
       case 'rotate':
-        if(!gate('rot',40))return;
-        tone('triangle',360,520,.05,.07);break;
+        if(!gate('rot',55))return;
+        tone('triangle',360,520,.05,dens>=4?.04:.055);break;
       case 'hold':
         if(!gate('hold',80))return;
         tone('sine',300,450,.09,.08);tone('triangle',450,300,.09,.05,.05);break;
       case 'drop':
-        if(!gate('drop',70))return;last.dropAt=performance.now();
-        tone('sine',150,45,.18,.28);noise('lowpass',1800,200,.14,.2);
-        tone('square',700,300,.025,.04);break;
+        if(!gate('drop',90))return;last.dropAt=performance.now();
+        {const k=dens>=4?.6:1;
+        tone('sine',150,45,.16,.2*k);noise('lowpass',1800,200,.12,.12*k);
+        if(k===1)tone('square',700,300,.025,.025);}
+        break;
       case 'lock':
-        if(performance.now()-(last.dropAt||0)<90||!gate('lock',60))return;
-        tone('square',170,110,.06,.07);noise('bandpass',900,500,.04,.04);break;
+        if(performance.now()-(last.dropAt||0)<120||!gate('lock',90)||dens>=5)return;
+        tone('square',170,110,.06,.045);noise('bandpass',900,500,.04,.025);break;
       case 'spawn':
-        if(!gate('spawn',90)||nowActive>6)return;
-        tone('sine',hz(300,id*2),hz(300,id*2)*1.4,.07,.035);break;
+        if(!gate('spawn',120)||nowActive>5||dens>=4)return;
+        tone('sine',hz(300,id*2),hz(300,id*2)*1.4,.07,.025);break;
       case 'clear':{
         const n=clamp(e.count|0||1,1,4),b=262*Math.pow(2,(id%7)/12);
         for(let i=0;i<n;i++)tone('triangle',hz(b,NOTES[i]),0,.2+.04*i,.1,i*.055);
@@ -221,9 +274,10 @@ export function createSound(initial={}){
         break;
       case 'attack':
         if(!gate('attack',160))return;
-        noise('bandpass',300,3000,.25,.12);tone('sawtooth',120+id*8,50,.3,.11);tone('sine',70,40,.35,.2);break;
+        noise('bandpass',300,3000,.25,.1);tone('sawtooth',120+id*8,50,.3,.09);tone('sine',70,40,.35,.16);dip(.7,.3);break;
       case 'warning':{
         if(!gate('warn',500))return;
+        dip(.75,.5);
         if(e.id===6&&e.text==='pressure'){
           noise('bandpass',100,380,.65,.12);
           tone('triangle',72,145,.45,.18);
@@ -264,11 +318,17 @@ export function createSound(initial={}){
     const b=list[i],env=ENV[id];
     if(!b)return false;
     // Let the landing ring out while the newly dealt monster starts talking.
+    const nowMs=performance.now();
+    // Rapid stacking: recorded voices are the most intrusive layer, so thin them.
+    const prev=kind==='neutral'?lastNeutralAt:lastImpactAt;
+    if(index==null&&nowMs-prev<(kind==='neutral'?450:160))return false;
+    const crowd=index==null&&nowMs-prev<900?.7:1;
+    if(kind==='neutral')lastNeutralAt=nowMs;else lastImpactAt=nowMs;
     const now=kind==='neutral'&&impact?Math.max(t(),impact.t0+.22):t();
     const src=ctx.createBufferSource(),g=ctx.createGain();
     src.buffer=b;src.connect(g);g.connect(voiceBus);
-    const base=b._n*env.gain*(kind==='impact'?.9:.75);
-    const dur=kind==='neutral'?Math.min(b.duration,env.cap):b.duration;
+    const base=b._n*env.gain*(kind==='impact'?.65:.55)*crowd;
+    const dur=kind==='neutral'?Math.min(b.duration,env.cap):Math.min(b.duration,.7);
     const atk=kind==='neutral'?env.atk:.004,rel=kind==='neutral'?env.rel:Math.min(.08,dur*.4);
     g.gain.setValueAtTime(0,now);g.gain.linearRampToValueAtTime(base,now+atk);
     g.gain.setValueAtTime(base,now+Math.max(atk,dur-rel));g.gain.linearRampToValueAtTime(0,now+dur);
@@ -280,12 +340,23 @@ export function createSound(initial={}){
     return true;
   }
 
-  function event(e){
-    if(!e||!ready()||paused)return;
+  function event(e,playEffect=true){
+    if(!e||paused)return;
+    if(scene==='room'){
+      if((e.type==='assist'||e.type==='released')&&[3,5,6].includes(e.id))accents|=1<<e.id;
+      if(e.type==='attack'&&e.id===3)accents|=128;
+      if(e.type==='clear')cleared=Math.max(cleared,e.count);
+      if(ready()&&ctx.state==='running'&&(e.type==='attack'||e.type==='assist'||e.type==='released')&&gate('beacon',850)){
+        const attack=e.type==='attack';
+        tone('triangle',attack?760:465,attack?480:700,.115,.058,.11);
+        tone('sine',attack?570:700,attack?420:930,.095,.045,.235);
+      }
+    }
+    if(!playEffect||!ready())return;
     if(ctx.state==='running')sfx(e);
     // Hard drop also generates a lock. Only lock owns the recorded impact.
     if(e.type==='lock'){
-      stopVoice();
+      if(performance.now()-lastImpactAt>=160)stopVoice();
       if(loaded)playVoice(e.id,'impact');
       else pendingImpact=e.id;
     }else if(e.type==='spawn'){
@@ -311,9 +382,14 @@ export function createSound(initial={}){
     scene(name,fl=0){
       if(!SCENES[name]&&name!=='film')name='home';
       const same=name===scene&&(fl|0)===floor;
-      const wasFilm=scene==='film';
+      const wasFilm=scene==='film'||scene==='end';
       scene=name;floor=fl|0;
-      if(name!=='room'||!same)stopVoice(.03);
+      accents=cleared=0;
+      if(name!=='room'||!same){
+        stopVoice(.03);recent.length=0;
+        lastNeutralAt=lastImpactAt=-Infinity;
+      }
+      if(name!=='room')endScore(true);
       if(!ctx||same)return;
       applyMix();
       if(wasFilm||name==='film')syncMusic();
@@ -321,10 +397,18 @@ export function createSound(initial={}){
     },
     pause(p){
       p=!!p;if(p===paused)return;paused=p;
-      if(p)stopVoice(.1);
+      if(p){stopVoice(.1);endScore()}
       applyMix();
     },
     event,
+    score(s,rate=1){
+      if(!ctx||stopped||paused||scene!=='room'||ctx.state!=='running'){endScore();return null}
+      if(!score)score=createScore(ctx,musicBus,{reduce:()=>cfg.reduce,records});
+      const r=score.update(s,rate,floor,accents,cleared);
+      accents=cleared=0;
+      if(r)duck(true);
+      return r;
+    },
     audition(id,kind,index=0){
       if(stopped||scene==='film')return Promise.resolve(false);
       return api.unlock().then(()=>{
@@ -348,7 +432,7 @@ export function createSound(initial={}){
     stop(){
       stopped=true;
       if(!ctx)return;
-      stopVoice(.03);
+      stopVoice(.03);if(score)score.stop();
       try{master.gain.setTargetAtTime(0,t(),.03)}catch{}
       const c=ctx;setTimeout(()=>{if(amb)amb.stop();amb=null;c.close().catch(()=>{})},150);
       music=null;

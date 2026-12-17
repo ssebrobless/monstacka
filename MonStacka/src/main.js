@@ -3,6 +3,11 @@ import { missions, sizes } from './content.js';
 import { defaults, load, persist, checkpoint, record, tape, validReplay } from './profile.js';
 import { createMenu } from './menu.js';
 import { createSound } from './sound.js';
+import {scoreEnding} from './ending.js';
+import {createCues} from './lab-cues.js';
+import {createDock} from './docking.js';
+import {arrivals,introductions,unlocks} from './lessons.js';
+import {createLessonView} from './lesson-view.js';
 import { createBiology } from './biology.js';
 import { input } from './input.js';
 import * as gallery from './gallery.js';
@@ -16,6 +21,28 @@ try{storage=window.localStorage}catch{warn('Local storage is disabled.')}
 const profile=load(storage,warn),{settings,progress,stats}=profile;
 const save=()=>persist(storage,profile,warn);
 const sound=createSound(settings);
+scoreEnding(film,settings);
+const chamber=createCues(),ctx=$('screen').getContext('2d');
+const dock=createDock(ctx);
+const previewId=new URLSearchParams(location.search).get('lesson');
+const practiceOnly=/^[0-6]$/.test(previewId);
+const tutorial=createLessonView(stage,settings,{
+ reset(){
+  chamber.reset();biology.reset();lights.clear();lag=0;
+  sound.pause(true);sound.pause(false);
+ },
+ emit(e,state){
+  chamber.event(e,state);gallery.event(e,state);sound.event(e);
+  if(e.type==='hold'||e.type==='drop'||e.type==='rotate')lights.set(e.type==='rotate'?'cw':e.type,state.tick+16);
+ },
+ finish(ids){
+  if(practiceOnly){location.href='./lab.html';return}
+  for(const id of ids)progress.taught=(progress.taught||0)|(1<<id);
+  chamber.reset();roomView();sound.pause(true);mode='brief';play();
+ }
+});
+const campaignView=Object.assign(Object.create(settings),{labBench:true,ripples:true,fusionEyes:true});
+let roomOptions,field;
 let mode='home',s=null,inputs=[],pending=[],replay=null,readHead=0,biology,controller;
 let previous=0,lag=0,phaseTime=0,focus=0,doors=[],lastCheckpoint=0,started=false;
 const lights=new Map(),down=k=>lights.has(k)&&lights.get(k)>s.tick;
@@ -83,13 +110,30 @@ function freshConfig(opts){
 }
 function start(opts){
  if(opts.mode==='campaign'&&opts.room>progress.completed.length)return warn('Room locked.');
- const config=freshConfig(opts);replay=null;inputs=[];s=create(config);brief();
+ const config=freshConfig(opts);
+ if(config.mode==='campaign')config.unlocked=unlocks(Math.max(config.room,progress.completed.length-1));
+ replay=null;inputs=[];s=create(config);brief();
 }
-function roomView(){gallery.prepare('room',s.config.room,settings,progress,sizes[s.config.size]);biology.reset()}
+function roomView(){
+ roomOptions=s.config.mode==='campaign'?campaignView:settings;
+ gallery.prepare('room',s.config.room,roomOptions,progress,sizes[s.config.size]);
+ field=gallery.threshold();biology.reset();
+}
+function renderRoom(frozen=false){
+ const rhythm=frozen?null:sound.score(s);
+ if(roomOptions===campaignView){
+  campaignView.readout=chamber.readout(s);
+  if(!settings.reduce&&settings.music&&settings.master)campaignView.readout.rhythm=rhythm;
+ }
+ gallery.matchFrame(s,roomOptions,down,sound.voice,frozen);
+ if(roomOptions===campaignView)chamber.draw(ctx,s,field,settings.reduce,settings.dither);
+}
 function brief(){
+ dock.finish();
  clearSurface();mode='brief';started=false;readHead=lastCheckpoint=0;
- roomView();sound.pause(false);sound.scene('room',+missions[s.config.room].id[0]-1);
- gallery.matchFrame(s,settings,down,sound.voice,true);
+ chamber.reset();roomView();sound.pause(false);sound.scene('room',+missions[s.config.room].id[0]-1);
+ renderRoom(true);
+ if(roomOptions===campaignView)dock.begin(field,settings.reduce);
  menu.show('brief',{config:s.config});
 }
 function resume(name){
@@ -97,9 +141,18 @@ function resume(name){
  s=structuredClone(run.state);inputs=run.inputs.slice();replay=null;brief();started=true;play();
 }
 function retry(){if(!s||replay)return;start(s.config)}
+function teach(ids){
+ dock.finish();clearSurface();mode='lesson';
+ tutorial.open(ids,s.config.size,practiceOnly);
+}
 function play(){
+ dock.finish();
  if(!s)return;
  const fresh=!started;
+ if(fresh&&mode==='brief'&&s.config.mode==='campaign'&&!replay&&!progress.completed.includes(s.config.room)){
+  const ids=arrivals(s.config.room).filter(id=>!(progress.taught&(1<<id)));
+  if(ids.length){teach(ids);return}
+ }
  if(mode==='pause')roomView();
  clearSurface();started=true;mode='playing';sound.pause(false);
  if(fresh){
@@ -114,6 +167,7 @@ function store(){
  if(!replay&&s?.status==='playing'&&started){checkpoint(profile,s,inputs);lastCheckpoint=s.tick;save()}
 }
 function suspend(){
+ if(mode==='lesson'){sound.pause(true);return}
  if(mode==='film'){film.pause();return}
  if(mode!=='playing')return;
  mode='pause';store();controller.reset();lights.clear();sound.pause(true);menu.show('pause',{state:s,replay:!!replay});
@@ -121,7 +175,7 @@ function suspend(){
 function complete(){
  const isBest=record(profile,s,inputs);save();
  if(s.status==='won'&&s.config.mode==='campaign'){
-  mode='exit';phaseTime=0;gallery.beginExit(s);
+  mode='exit';phaseTime=0;sound.pause(true);gallery.beginExit(s);
  }else{mode='results';sound.pause(true);menu.show('results',{state:s,record:isBest})}
 }
 function doorway(){
@@ -164,17 +218,25 @@ function tick(){
  if(replay){if(inputs[readHead]?.[0]===next)keys=inputs[readHead++].slice(1)}
  else if(pending.length){keys=pending;pending=[];inputs.push([next,...keys])}
  if(keys)for(const k of keys){if(k.startsWith('-'))lights.delete(k.slice(1));else lights.set(k,['left','right','soft'].includes(k)?Infinity:next+16)}
+ const charge=s.charge,pressure=s.guard.length;
  const events=step(s,keys);
+ if(roomOptions===campaignView){
+  // Observe campaign state without enabling practice-only Hold rules or changing tapes.
+  if(s.charge>charge)chamber.event({type:'charge'},s);
+  if(s.guard.length<pressure)chamber.event({type:'relief',id:6},s);
+ }
  for(const e of events){
   gallery.event(e,s);sound.event(e);
+  if(roomOptions===campaignView)chamber.event(e,s);
   if(!replay){if(e.type==='lock')stats.drops++;if(e.type==='clear')stats.lines+=e.count;stats.bestCombo=Math.max(stats.bestCombo,s.combo)}
  }
  if(s.status!=='playing'||replay&&s.tick>=replay.ticks){
-  gallery.matchFrame(s,settings,down,sound.voice,true);
+  renderRoom(true);
   if(replay)finishReplay();else complete();
  }else if(!replay&&s.tick-lastCheckpoint>=HZ*15)store();
 }
 function submit(action){
+ if(mode==='lesson'){sound.pause(false);tutorial.input(action);return}
  if(mode!=='playing')return;
  if(action==='pause')return suspend();
  if(replay)return;
@@ -182,6 +244,17 @@ function submit(action){
  if(pending.length<64)pending.push(action);
 }
 function navigate(key){
+ if(mode==='lesson'){
+  sound.pause(false);
+  if(key==='Escape'){tutorial.skip();return true}
+  if(key==='Enter'){
+   if(document.activeElement?.matches('.lesson button'))document.activeElement.click();
+   else tutorial.input('next');
+   return true;
+  }
+  if(key==='Space'&&!Object.values(settings.controls).includes('Space'))return true;
+  return false;
+ }
  const ok=key==='Enter'||key==='Space';
  if(mode!=='playing'&&ok&&document.activeElement?.matches('#ribbon button,#targets .escape')){
   document.activeElement.click();return true;
@@ -200,9 +273,19 @@ function frame(now){
  if(mode==='playing'){
   if(dt>1){suspend();warn('Paused after interruption.')}else{
    lag+=dt*HZ;while(lag>=1&&mode==='playing'){lag--;tick()}
-   if(mode==='playing')gallery.matchFrame(s,settings,down,sound.voice);
+   if(mode==='playing')renderRoom();
   }
- }else if(mode==='hall')gallery.hallFrame(phaseTime,focus);
+ }else if(mode==='lesson'&&!document.hidden){
+  const state=tutorial.state;
+  lag+=Math.min(dt,.1)*HZ;
+  while(lag>=1){lag--;tutorial.tick()}
+  campaignView.readout=chamber.readout(state);
+  const rhythm=sound.score(state);
+  if(!settings.reduce&&settings.music&&settings.master)campaignView.readout.rhythm=rhythm;
+  gallery.matchFrame(state,campaignView,k=>lights.get(k)>state.tick,sound.voice);
+  chamber.draw(ctx,state,field,settings.reduce,settings.dither);
+ }else if(mode==='brief')dock.paint(now);
+ else if(mode==='hall')gallery.hallFrame(phaseTime,focus);
  else if(mode==='exit'&&gallery.exitFrame(phaseTime))doorway();
  else if(mode==='film'){
   gallery.cinema(film);
@@ -211,12 +294,18 @@ function frame(now){
  requestAnimationFrame(frame);
 }
 async function boot(){
- biology=await createBiology();await gallery.loadGallery(biology);
+ [biology]=await Promise.all([createBiology(),chamber.load()]);await gallery.loadGallery(biology);
  controller=input({settings,menu,unlock,submit,navigate,accept:play,back:()=>{if(menu.page==='brief'||menu.page==='results')home();else menu.back()},suspend,fullscreen});
  window.addEventListener('pagehide',store);
  window.addEventListener('error',e=>{if(e.error){suspend();warn('Game interrupted: '+e.message)}});
  if(native&&settings.fullscreen)await native.invoke('set_fullscreen',{on:true});
  if(!native)settings.fullscreen=!!document.fullscreenElement;
- $('loading').hidden=true;home();requestAnimationFrame(frame);
+ $('loading').hidden=true;
+ if(practiceOnly){
+  const room=introductions[Number(previewId)];
+  s=create(freshConfig({mode:'campaign',room,size:settings.options.size}));
+  roomView();sound.scene('room',+missions[room].id[0]-1);teach([Number(previewId)]);
+ }else home();
+ requestAnimationFrame(frame);
 }
 boot().catch(err=>{$('loading').textContent='Could not open the game: '+err.message;console.error(err)});

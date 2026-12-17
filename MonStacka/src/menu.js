@@ -314,7 +314,7 @@ export function createMenu(root,api={}){
      el('h2',{text:'Rooms and enemies'}),
      el('p',{text:'Every room is guarded by one or more monsters. Read the briefing to see what each one does to you and how to answer it. Blyndoolie’s Adrenaline Rush makes other enemies attack at higher difficulty for 11 seconds.'}),
      el('h2',{text:'Assists and charge'}),
-     el('p',{text:'Place monsters brought out of Hold to build charge. Every third held monster activates its assist. Enemy attacks can drain charge or block assists.'}),
+     el('p',{text:'Land monsters from Hold to charge. The third landing fires an assist. In campaign, meet a monster as an enemy to unlock its assist. Other monsters can charge but won’t spend the final dose.'}),
      el('p',{text:'Trigger again within six placements to build a combo. Timed assists last eight seconds and add 200 points per line.'}),
      ...['Alert · score 1.5× for clears in danger','Sedate · slow the fall and extend lock time','Calculation · preview two more monsters','Digest · eat up to eight waste cells','Echo Guide · highlight the landing','Stitch · seal a covered hole','Guard Break · remove up to six waste cells'].map((text,i)=>el('p',{},el('b',{},MONSTERS[i]+' — '),text)),
      el('h2',{text:'Training'}),

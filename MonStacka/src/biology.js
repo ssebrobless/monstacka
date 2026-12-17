@@ -3,6 +3,7 @@ import { jointLayer, prepareJoints } from './rig-joints.js';
 
 const bayer = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
 const assetRoot = `${import.meta.env.BASE_URL}rigs/`;
+const DOT = 4, LEVELS = 6;
 
 async function image(url) {
   const im = new Image();
@@ -13,20 +14,35 @@ async function image(url) {
 
 // Print the ordered dither into each actual painted layer, keeping it attached
 // to the art during joints and rotations rather than to the screen.
-function printed(im, amount) {
-  if (!amount) return im;
+function printed(im, amount, skin) {
+  if (!amount && !skin) return im;
   const canvas = document.createElement('canvas');
   canvas.width = im.width; canvas.height = im.height;
   const c = canvas.getContext('2d', {willReadFrequently:true});
   c.drawImage(im, 0, 0);
   const pixels = c.getImageData(0, 0, im.width, im.height);
-  const p = pixels.data;
+  const fade=skin ? .16*amount : 0;
+  const p = pixels.data, W=im.width, H=im.height, R=5;
+  // Alpha is never modified, so it doubles as the shape for modeled lighting.
+  const alpha=(x,y) => x<0||y<0||x>=W||y>=H ? 0 : p[(y*W+x)*4+3];
+  // Rigs are several times larger than a board cell, so the dots are sized to
+  // survive downscaling and still read as pixel dither at game scale.
   for (let y=0,k=0; y<im.height; y++) for (let x=0; x<im.width; x++,k+=4) {
     if (!p[k+3]) continue;
     const l = (p[k]*.26+p[k+1]*.62+p[k+2]*.12)/255;
-    const dot = (bayer[((y>>1)&3)*4+((x>>1)&3)]+.5)/16;
-    const delta = amount*255*(Math.floor(l*12+dot)/12-l)*.82;
-    p[k] += delta; p[k+1] += delta; p[k+2] += delta;
+    const dot = (bayer[(((y/DOT)|0)&3)*4+(((x/DOT)|0)&3)]+.5)/16;
+    // Dither concentrates in the midtones; highlights and deep shadow stay clean.
+    const mid=.4+.6*4*l*(1-l);
+    const contrast=(l-.32)*(skin?.17:.22);
+    let delta = amount*255*((Math.floor(l*LEVELS+dot)/LEVELS-l)*1.14*mid+contrast);
+    if (skin) {
+      // Soft top-left key light and a darker rim give the skin body and a bolder outline.
+      const ax=alpha(x-R,y),bx=alpha(x+R,y),ay=alpha(x,y-R),by=alpha(x,y+R);
+      const e=1-(ax+bx+ay+by)/1020, facing=((bx-ax)+(by-ay))/510;
+      delta += 255*(-facing*.09*Math.min(1,e*2.5) - .15*e*e*2 + (.5-y/H)*.05);
+    }
+    // Keep the faces bright; pull only the skin towards the room's muted print.
+    for(let ch=k;ch<k+3;ch++)p[ch]+=delta+(l*255-p[ch])*fade;
   }
   c.putImageData(pixels, 0, 0);
   return canvas;
@@ -44,27 +60,32 @@ export async function createBiology() {
     })),
     image(`${assetRoot}tissue.png`)
   ]);
-  let inkAmount = 0, impact = null, movement = null, falling = null;
-  const frames = rigs.map(rig => {
+  let inkAmount = -1, impact = null, movement = null, falling = null;
+  // Skin never animates, so it is painted once per dither setting. Animated
+  // features live in their own layer and are drawn after seams and tears.
+  const canvasFor = rig => {
     const canvas=document.createElement('canvas');
     canvas.width=rig.size[0];canvas.height=rig.size[1];
     return canvas;
-  });
+  };
+  const frames = rigs.map(rig => ({skin:canvasFor(rig),feat:canvasFor(rig)}));
   const stamps=new Int32Array(rigs.length).fill(-1);
-  let layout = null, snapshot = [], samples = new Map(), seams = new Map();
+  const skinReady=new Uint8Array(rigs.length);
+  let layout = null, snapshot = [], samples = new Map(), seams = new Map(), eyeSets = new Map(), eyeTints = new Map();
   const pileCanvas=document.createElement('canvas'), pileContext=pileCanvas.getContext('2d');
 
   function ink(settings) {
     const amount = Math.max(0, Math.min(100, Number(settings?.dither ?? 0)));
     if (amount === inkAmount) return;
     inkAmount = amount;
-    stamps.fill(-1);
-    for (const rig of rigs) rig.ink = rig.images.map(im => printed(im, amount/100));
-    samples.clear();seams.clear();
-    if (layout) for (const join of layout.joins) join.image=null;
+    stamps.fill(-1);skinReady.fill(0);
+    for (const rig of rigs) rig.ink = rig.images.map((im,i) => printed(im, amount/100, i===0));
+    samples.clear();seams.clear();eyeSets.clear();eyeTints.clear();
+    if (layout) for (const join of layout.joins) { join.image=null;join.eye=undefined; }
   }
 
-  function paintRig(c, id, t, settings, level=0) {
+  // layer: 0 bare skin, 1 animated features, 2 both.
+  function paintRig(c, id, t, settings, level=0, layer=2) {
     const rig = rigs[id];
     const reduced = !!settings?.reduce;
     const time = reduced ? 0 : t/2.6 + id*.11;
@@ -75,22 +96,34 @@ export async function createBiology() {
       return Math.min(1, shape + level*.55);
     };
     for (let i=0; i<rig.parts.length; i++) {
+      if (layer===0 ? i!==0 : layer===1 && i===0) continue;
       jointLayer(c, rig.parts[i], rig.ink[i], phase, time, reduced ? 0 : null);
     }
   }
 
   // Animate the painted joints at 30 Hz. Board transforms, eyes responding
   // to a new voice, and impacts can still change between those samples.
-  function paintFrame(c,id,clock,settings,voice) {
-    const frame=frames[id], speaking=voice?.id===id;
+  function paintFrame(c,id,clock,settings,voice,layer=2) {
+    const frame=frames[id];
+    if(layer!==1){
+      if(!skinReady[id]){
+        const fc=frame.skin.getContext('2d');
+        fc.clearRect(0,0,frame.skin.width,frame.skin.height);
+        paintRig(fc,id,0,{reduce:true},0,0);
+        skinReady[id]=1;
+      }
+      c.drawImage(frame.skin,0,0);
+    }
+    if(layer===0) return;
+    const speaking=voice?.id===id;
     const stamp=settings.reduce ? -2 : Math.floor(clock*30)*2+Number(speaking);
     if(stamps[id]!==stamp){
-      const fc=frame.getContext('2d');
-      fc.clearRect(0,0,frame.width,frame.height);
-      paintRig(fc,id,clock+id*1.61,settings,speaking?voice.level:0);
+      const fc=frame.feat.getContext('2d');
+      fc.clearRect(0,0,frame.feat.width,frame.feat.height);
+      paintRig(fc,id,clock+id*1.61,settings,speaking?voice.level:0,1);
       stamps[id]=stamp;
     }
-    c.drawImage(frame,0,0);
+    c.drawImage(frame.feat,0,0);
   }
   function phaseAge(s) { return s.time ?? (s.tick || 0)/120; }
 
@@ -124,7 +157,7 @@ export async function createBiology() {
       const b=occupied.get(`${a.x+dx},${a.y+dy}`);
       if (!b) continue;
       a.neighbors.push(b);b.neighbors.push(a);
-      if (a.owner!==b.owner) joins.push({a,b,dx,dy,image:null});
+      if (a.group!==b.group) joins.push({a,b,dx,dy,image:null});
     }
     // A cleared row can leave disconnected islands with the same owner and
     // original origin. Keep their tears and impact reactions independent.
@@ -150,8 +183,8 @@ export async function createBiology() {
 
   // The source pixels are the real layered rig, registered in rotated cell
   // coordinates. They are generated once per rotation and dither setting.
-  function sampleRig(id,rot) {
-    const key=id*4+rot;
+  function sampleRig(id,rot,layer=0) {
+    const key=(id*4+rot)*2+layer;
     if (samples.has(key)) return samples.get(key);
     const rig=rigs[id],base=parts[id][0],shape=parts[id][rot], unit=64;
     const canvas=document.createElement('canvas');
@@ -160,41 +193,188 @@ export async function createBiology() {
     c.translate(canvas.width/2,canvas.height/2);c.rotate(rot*Math.PI/2);
     c.translate(-base.w*unit/2,-base.h*unit/2);
     c.scale(base.w*unit/(rig.size[0]-64),base.h*unit/(rig.size[1]-64));
-    c.translate(-32,-32);paintRig(c,id,0,{reduce:true});
+    c.translate(-32,-32);paintRig(c,id,0,{reduce:true},0,layer);
     const result=c.getImageData(0,0,canvas.width,canvas.height);
     samples.set(key,result);return result;
   }
 
   const smooth = value => { const v=Math.max(0,Math.min(1,value));return v*v*(3-2*v); };
-  function contact(join) {
-    if (join.image) return join.image;
-    const {a,b,dx}=join, key=`${a.group.id}:${a.group.rot}:${a.source}:${b.group.id}:${b.group.rot}:${b.source}:${dx}`;
-    if (seams.has(key)) return join.image=seams.get(key);
+  const SEAM=20, HALF=SEAM/2;
+  const pixel = (img,cell,dx,across,along) => {
+    const px=cell[0]*64+(dx?across:along), py=cell[1]*64+(dx?along:across);
+    return (py*img.width+px)*4;
+  };
+  // A narrow strip of blended bare skin. Sampling skin only means no eye,
+  // tooth or tongue pixels can be smeared across the join.
+  function makeSeam(a,b,dx,key) {
     const aa=sampleRig(a.group.id,a.group.rot),bb=sampleRig(b.group.id,b.group.rot);
     const ac=parts[a.group.id][a.group.rot].cells[a.source],bc=parts[b.group.id][b.group.rot].cells[b.source];
-    const canvas=document.createElement('canvas');canvas.width=32;canvas.height=64;
-    const ctx=canvas.getContext('2d'), out=ctx.createImageData(32,64);
-    const index=(img,cell,across,along) => {
-      const px=cell[0]*64+(dx?across:along), py=cell[1]*64+(dx?along:across);
-      return (py*img.width+px)*4;
+    const canvas=document.createElement('canvas');canvas.width=SEAM;canvas.height=64;
+    const ctx=canvas.getContext('2d'), out=ctx.createImageData(SEAM,64), o=out.data;
+    let tr=0,tg=0,tb=0,tw=0;
+    // Nearest painted skin to each cell edge, searching inward and along the
+    // edge, so art that stops short of the border cannot leave a gap.
+    const edge=(img,cell,left,y) => {
+      const lon=dx?y:63-y;
+      for (let j=0;j<=10;j++) for (const s of j?[-j,j]:[0]) {
+        const along=lon+s;
+        if (along<0||along>63) continue;
+        for (let k=0;k<28;k++) {
+          const at=pixel(img,cell,dx,left?63-k:k,along);
+          if (img.data[at+3]>=140) return at;
+        }
+      }
+      return -1;
     };
+    const dither=inkAmount/100;
     for(let y=0;y<64;y++) {
-      const along=smooth(Math.min(y,63-y)/8);
-      const wave=(Math.sin(y/64*17-.8)*.78+Math.sin(y/64*31+.4)*.22)*3;
-      for(let x=0;x<32;x++) {
-        const d=x-16, blend=smooth((d-wave+9)/18), strength=smooth((16-Math.abs(d))/11)*along;
-        const longitudinal=dx?y:63-y;
-        const src=x<16?aa:bb, original=index(src,x<16?ac:bc,x<16?48+x:x-16,longitudinal);
-        const left=index(aa,ac,Math.max(0,Math.min(63,Math.round(54-Math.abs(d)*.3))),longitudinal);
-        const right=index(bb,bc,Math.max(0,Math.min(63,Math.round(10+Math.abs(d)*.3))),longitudinal);
-        const dest=(y*32+x)*4;
-        for(let ch=0;ch<4;ch++) {
-          const mixed=aa.data[left+ch]*(1-blend)+bb.data[right+ch]*blend;
-          out.data[dest+ch]=src.data[original+ch]*(1-strength)+mixed*strength;
+      const along=.55+.45*smooth(Math.min(y,63-y)/6);
+      const wave=(Math.sin(y/64*17-.8)*.78+Math.sin(y/64*31+.4)*.22)*2;
+      const longitudinal=dx?y:63-y;
+      const l=edge(aa,ac,true,y), r=edge(bb,bc,false,y);
+      for(let x=0;x<SEAM;x++) {
+        const d=x-HALF+.5, ad=Math.abs(d), blend=smooth((d-wave)/6+.5);
+        const left=!(x>=HALF), src=left?aa:bb;
+        const original=pixel(src,left?ac:bc,dx,left?64-HALF+x:x-HALF,longitudinal);
+        const la=l>=0?1-blend:0, ra=r>=0?blend:0, ma=la+ra;
+        // Opaque core wherever either side has skin: never a hole.
+        const strength=ma>0 ? Math.max(smooth((HALF-ad)/6)*along,smooth((HALF-.5-ad)/2.5)) : 0;
+        const dest=(y*SEAM+x)*4, oa=src.data[original+3]/255;
+        let mr=0,mg=0,mb=0;
+        if(ma>0) {
+          mr=((l>=0?aa.data[l]*la:0)+(r>=0?bb.data[r]*ra:0))/ma;
+          mg=((l>=0?aa.data[l+1]*la:0)+(r>=0?bb.data[r+1]*ra:0))/ma;
+          mb=((l>=0?aa.data[l+2]*la:0)+(r>=0?bb.data[r+2]*ra:0))/ma;
+          if(ad<4) { tr+=mr*ma;tg+=mg*ma;tb+=mb*ma;tw+=ma; }
+        }
+        const fa=oa*(1-strength)+ma*strength;
+        if(fa>0) {
+          const wo=oa*(1-strength), wm=ma*strength;
+          let pr=(src.data[original]*wo+mr*wm)/fa, pg=(src.data[original+1]*wo+mg*wm)/fa, pb=(src.data[original+2]*wo+mb*wm)/fa;
+          if (dither && wm>wo) {
+            // Same ordered dither as the art, so the join is not a flat patch.
+    // (Seams sample the lit skin, so they inherit its modeling.)
+            const lum=(pr*.26+pg*.62+pb*.12)/255;
+            const dot=(bayer[(((y/DOT)|0)&3)*4+((((x+(dx?0:7))/DOT)|0)&3)]+.5)/16;
+            const delta=dither*255*(Math.floor(lum*LEVELS+dot)/LEVELS-lum)*1.25;
+            pr+=delta;pg+=delta;pb+=delta;
+          }
+          o[dest]=pr;o[dest+1]=pg;o[dest+2]=pb;
+          o[dest+3]=fa*255;
         }
       }
     }
-    ctx.putImageData(out,0,0);seams.set(key,canvas);return join.image=canvas;
+    ctx.putImageData(out,0,0);
+    const tint=tw?[tr/tw,tg/tw,tb/tw].map(Math.round):[255,140,110];
+    // Raised, stitched scar tissue along the join, drawn only on seam skin.
+    const h=hash(...key.split(':').map(Number),dx);
+    const gap=8+(h%4)*2, phase=(h>>>4)%gap, lean=((h>>>8)%3-1);
+    const mix=(f,add)=>`rgb(${tint.map((v,i)=>Math.max(0,Math.min(255,Math.round(v*f+add[i])))).join()})`;
+    const ridge=mix(.42,[8,0,10]),lip=mix(1.05,[46,26,26]),thread=mix(.3,[24,4,16]),knot=mix(1,[58,36,34]);
+    ctx.globalCompositeOperation='source-atop';
+    for(let y=0;y<64;y++) {
+      const wv=(Math.sin(y/64*17-.8)*.78+Math.sin(y/64*31+.4)*.22)*2+Math.sin(y*.9+h)*.8, cx=Math.round(HALF+wv);
+      ctx.fillStyle=ridge;ctx.fillRect(cx+1,y,2,1);
+      ctx.fillStyle=lip;ctx.fillRect(cx-2,y,3,1);
+      if ((y+phase)%gap===0) {
+        ctx.fillStyle=thread;
+        for(let k=-6;k<=6;k++) ctx.fillRect(cx+k,y+(k*lean>>2),1,2);
+        ctx.fillStyle=knot;ctx.fillRect(cx-7,y-1,2,1);ctx.fillRect(cx+6,y-1,2,1);
+      }
+    }
+    ctx.globalCompositeOperation='source-over';
+    return {canvas,data:o,key,tint};
+  }
+  function contact(join) {
+    if (join.image) return join.image;
+    const {a,b,dx}=join, key=`${a.group.id}:${a.group.rot}:${a.source}:${b.group.id}:${b.group.rot}:${b.source}:${dx}`;
+    let seam=seams.get(key);
+    if (!seam) seams.set(key,seam=makeSeam(a,b,dx,key));
+    join.seam=seam;
+    return join.image=seam.canvas;
+  }
+
+  function hash(...v) {
+    let h=2166136261;
+    for (const n of v) { h^=(n+0x9e3779b9)|0;h=Math.imul(h,16777619);h^=h>>>15; }
+    return h>>>0;
+  }
+  // Real ocular layers (backing, socket, gaze, reflections) from each rig.
+  function eyesOf(id) {
+    let set=eyeSets.get(id);
+    if (set) return set;
+    const rig=rigs[id], groups=new Map();
+    rig.parts.forEach((p,i) => {
+      const [name,feature='']=p.keys;
+      const eye=/^((left|right|small) )?eye( \d+)?$/i.test(name) || (name==='Eye and teeth' && /^(Socket|Gaze|Reflections)$/.test(feature));
+      if (!eye) return;
+      let g=groups.get(name);
+      if (!g) groups.set(name,g={back:[],gaze:[],hasGaze:false});
+      if (feature==='Gaze'||feature==='Reflections') { g.gaze.push(i);g.hasGaze||=feature==='Gaze'; } else g.back.push(i);
+    });
+    set=[];
+    for (const g of groups.values()) {
+      if (!g.back.length || !g.hasGaze) continue;
+      const all=[...g.back,...g.gaze];
+      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+      for (const i of all) {
+        const p=rig.parts[i],im=rig.ink[i];
+        x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);x1=Math.max(x1,p.x+im.width);y1=Math.max(y1,p.y+im.height);
+      }
+      const layer=list => {
+        const canvas=document.createElement('canvas');canvas.width=x1-x0;canvas.height=y1-y0;
+        const c=canvas.getContext('2d');
+        for (const i of list) c.drawImage(rig.ink[i],rig.parts[i].x-x0,rig.parts[i].y-y0);
+        return canvas;
+      };
+      set.push({w:x1-x0,h:y1-y0,back:layer(g.back),gaze:layer(g.gaze),shift:Math.min(5,(x1-x0)*.14)});
+    }
+    eyeSets.set(id,set);return set;
+  }
+  function tinted(src,tint,alpha) {
+    const canvas=document.createElement('canvas');canvas.width=src.width;canvas.height=src.height;
+    const c=canvas.getContext('2d');
+    c.drawImage(src,0,0);c.globalCompositeOperation='source-atop';
+    c.fillStyle=`rgba(${tint[0]},${tint[1]},${tint[2]},${alpha})`;c.fillRect(0,0,canvas.width,canvas.height);
+    return canvas;
+  }
+  // Occasionally a small eye sits in the middle of a seam, only where both
+  // neighbouring cells have bare skin and none of their features reach.
+  function eyeFor(join) {
+    if (join.eye!==undefined) return join.eye;
+    join.eye=null;
+    contact(join);
+    const {a,b,dx,dy,seam}=join;
+    const h=hash(a.x,a.y,dx,dy,a.group.id,b.group.id,a.source,b.source);
+    if (h%100>=24) return null;
+    const first=(h>>>8)&1, ids=[a.group.id,b.group.id];
+    let id=ids[first], set=eyesOf(id);
+    if (!set.length) { id=ids[1-first];set=eyesOf(id); }
+    if (!set.length) return null;
+    const index=(h>>>12)%set.length, sprite=set[index];
+    const k=12.8/Math.max(sprite.w,sprite.h), ew=sprite.w*k, eh=sprite.h*k;
+    const fa=sampleRig(a.group.id,a.group.rot,1),fb=sampleRig(b.group.id,b.group.rot,1);
+    const ac=parts[a.group.id][a.group.rot].cells[a.source],bc=parts[b.group.id][b.group.rot].cells[b.source];
+    const spots=[14,22,32,42,50], start=(h>>>16)%spots.length;
+    for (let n=0;n<spots.length;n++) {
+      const cy=spots[(start+n)%spots.length];
+      const x0=Math.max(0,Math.floor(HALF-ew/2-2)),x1=Math.min(SEAM-1,Math.ceil(HALF+ew/2+2));
+      const y0=Math.max(0,Math.floor(cy-eh/2-2)),y1=Math.min(63,Math.ceil(cy+eh/2+2));
+      let free=true;
+      for (let y=y0;y<=y1&&free;y++) for (let x=x0;x<=x1;x++) {
+        if (seam.data[(y*SEAM+x)*4+3]<200) { free=false;break; }
+        const left=x<HALF, f=left?fa:fb;
+        const at=pixel(f,left?ac:bc,dx,left?64-HALF+x:x-HALF,dx?y:63-y);
+        if (f.data[at+3]>8) { free=false;break; }
+      }
+      if (!free) continue;
+      const ly=(cy-32)/64, tk=`${seam.key}|${id}|${index}`;
+      let tint=eyeTints.get(tk);
+      if (!tint) eyeTints.set(tk,tint={back:tinted(sprite.back,seam.tint,.2),gaze:tinted(sprite.gaze,seam.tint,.14)});
+      return join.eye={back:tint.back,gaze:tint.gaze,w:ew/64,h:eh/64,k:k/64,shift:sprite.shift,
+        ox:dx?0:-ly,oy:dx?ly:0,seed:(h>>>4)%628/100};
+    }
+    return null;
   }
 
   function propagate(graph) {
@@ -220,7 +400,9 @@ export async function createBiology() {
     }
   }
 
-  function body(c, id, rot, ox, oy, cells, mask, x, y, u, clock, settings, voice, s, isActive, distance=Infinity) {
+  // mode 0 paints a whole piece, 1 only its skin, 2 its tears and features
+  // (so joins can be laid between the two).
+  function body(c, id, rot, ox, oy, cells, mask, x, y, u, clock, settings, voice, s, isActive, distance=Infinity, mode=0) {
     const base=parts[id][0], shape=parts[id][rot], rig=rigs[id];
     const reduced=!!settings?.reduce;
     const t=clock + id*1.61 + ox*.13 + oy*.07;
@@ -233,20 +415,24 @@ export async function createBiology() {
     if (!reduced && isActive && movement && now-movement.at<.25) squash-=.035*Math.exp(-(now-movement.at)*8);
     c.save();
     c.beginPath();
-    for (const cell of cells) c.rect(x+cell.x*u,y+cell.y*u,u+.15,u+.15);
+    const grow=mode===1 ? .6 : .15;
+    for (const cell of cells) c.rect(x+cell.x*u-(mode===1?.3:0),y+cell.y*u-(mode===1?.3:0),u+grow,u+grow);
     c.clip();
     c.translate(x+(ox+shape.w/2)*u,y+(oy+shape.h/2)*u);
+    // A tall piece must never pull its end farther back than the scar covers.
+    if (!isActive) squash=Math.min(squash,.18/shape.h);
     c.scale(1+squash*.26,1-squash);
     c.rotate(rot*Math.PI/2);
     c.translate(-base.w*u/2,-base.h*u/2);
-    c.save();
-    c.scale(base.w*u/(rig.size[0]-64),base.h*u/(rig.size[1]-64));
-    c.translate(-32,-32);
-    paintFrame(c,id,clock,settings,voice);
-    c.restore();
+    const rigScale=() => {
+      c.save();
+      c.scale(base.w*u/(rig.size[0]-64),base.h*u/(rig.size[1]-64));
+      c.translate(-32,-32);
+    };
+    if (mode!==2) { rigScale();paintFrame(c,id,clock,settings,voice,0);c.restore(); }
     // Exposed original neighbours are tears even if a collapsed row makes
     // the remaining cells touch again in board space.
-    if (mask!==15) {
+    if (mode!==1 && mask!==15) {
       const bc=base.cells;
       for (let i=0;i<4;i++) if (mask & (1<<i)) {
         const [a,b]=bc[i];
@@ -263,10 +449,22 @@ export async function createBiology() {
           c.drawImage(tissue,144,94,144,50,-u/2,-u*.17,u,u*.15);
           c.fillStyle='#370e26aa';c.fillRect(-u/2,-u*.055,u,u*.055);
           for(let k=0;k<8;k++) { const a=-u*.46+k*u*.115; c.fillStyle=k%3?'#f5978d':'#ffc1a3';c.fillRect(a,-u*.075,u*.025,u*.025);c.fillStyle='#4d152f';c.fillRect(a+u*.025,-u*.105,u*.022,u*.09); }
+          // Surgical stitches across the wound, so it reads as scarred, not just cut.
+          c.restore();
+          c.save();
+          c.translate((a+.5+dx*.5)*u,(b+.5+dy*.5)*u);
+          c.rotate(Math.atan2(-dx,dy));
+          for(let k=0;k<5;k++) {
+            const sx=-u*.4+k*u*.2+Math.sin(a*3+b*5+k)*u*.015;
+            c.fillStyle='#2a0f1ccc';c.fillRect(sx,-u*.2,Math.max(1,u*.035),u*.27);
+            c.fillStyle='#d9998fbb';c.fillRect(sx-Math.max(1,u*.02),-u*.2,Math.max(1,u*.02),u*.27);
+          }
+          c.fillStyle='#c98f86aa';c.fillRect(-u/2,u*.045,u,Math.max(1,u*.03));
           c.restore();
         }
       }
     }
+    if (mode!==1) { rigScale();paintFrame(c,id,clock,settings,voice,1);c.restore(); }
     c.restore();
   }
 
@@ -282,18 +480,46 @@ export async function createBiology() {
     if (pileCanvas.width!==width) pileCanvas.width=width;
     if (pileCanvas.height!==height) pileCanvas.height=height;
     pileContext.clearRect(0,0,width,height);
-    for (const g of graph.groups) body(pileContext,g.id,g.rot,g.ox,g.oy,g.cells,g.mask,0,0,u,clock,settings,voice,s,false,g.distance);
+    for (const g of graph.groups) body(pileContext,g.id,g.rot,g.ox,g.oy,g.cells,g.mask,0,0,u,clock,settings,voice,s,false,g.distance,1);
     // Every joining edge shares one deformation, and only touches its two cells.
     const pulse=settings.reduce ? 0 : .5+.5*Math.sin(clock*3.2);
     for (const join of graph.joins) {
       const {a,dx,dy}=join, ex=(a.x+(dx?1:.5))*u,ey=(a.y+(dy?1:.5))*u;
       pileContext.save();pileContext.translate(ex,ey);
       if (dy) pileContext.rotate(Math.PI/2);
-      pileContext.clearRect(-u*.25,-u*.5,u*.5,u);
       pileContext.scale(1+pulse*.025,1);
-      pileContext.drawImage(contact(join),-u*.25,-u*.5,u*.5,u);
+      pileContext.drawImage(contact(join),-u*SEAM/128,-u*.5,u*SEAM/64,u);
       pileContext.restore();
     }
+    if (settings.fusionEyes) for (const join of graph.joins) {
+      const eye=eyeFor(join);
+      if (!eye) continue;
+      const {a,dx,dy}=join, cx=(a.x+(dx?1:.5))*u+eye.ox*u, cy=(a.y+(dy?1:.5))*u+eye.oy*u;
+      const look=settings.reduce ? 0 : Math.sin(clock*1.3+eye.seed)*eye.shift;
+      pileContext.save();
+      pileContext.translate(cx-eye.w*u/2,cy-eye.h*u/2);
+      pileContext.scale(eye.k*u,eye.k*u);
+      pileContext.drawImage(eye.back,0,0);
+      pileContext.drawImage(eye.gaze,look,0);
+      pileContext.restore();
+    }
+    // Nearby abilities rim-light only the bare skin and seams; faces and eyes are painted after.
+    const waves=settings.reduce ? null : settings.readout?.waves;
+    if (waves?.length) {
+      const pc=pileContext;
+      pc.save();pc.globalCompositeOperation='source-atop';
+      for (let i=0;i<waves.length&&i<4;i++) {
+        const w=waves[i];
+        if (!/^#[0-9a-f]{6}$/i.test(w.color)) continue;
+        const f=w.phase%1, cy=(w.reverse?f:1-f)*height, half=u*2.4;
+        const g=pc.createLinearGradient(0,cy-half,0,cy+half);
+        g.addColorStop(0,w.color+'00');g.addColorStop(.5,w.color+'26');g.addColorStop(1,w.color+'00');
+        pc.globalAlpha=1-f*.6;pc.fillStyle=g;pc.fillRect(0,cy-half,width,half*2);
+      }
+      pc.restore();
+    }
+    // Even a moving eyelid or tongue crossing a new eye keeps its original pixels.
+    for (const g of graph.groups) body(pileContext,g.id,g.rot,g.ox,g.oy,g.cells,g.mask,0,0,u,clock,settings,voice,s,false,g.distance,2);
     c.save();
     if (s.vision > phaseAge(s)) c.globalAlpha *= settings.reduce ? .35 : (Math.floor((s.vision-phaseAge(s))*2)%2===0 ? .23 : .8);
     c.drawImage(pileCanvas,x,y);c.restore();

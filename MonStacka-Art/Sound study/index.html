@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MonStacka · Sound study</title><style>*{box-sizing:border-box}body{background:#080e11;color:#eae8d8;font:16px/1.5 'Segoe UI',sans-serif;max-width:1020px;margin:auto;padding:5vw 4vw}small,button,a{font:14px Consolas,monospace;color:var(--ink,#99ebcd)}h1,h2{font:42px Georgia;margin:10px 0}h2{font-size:30px}p{color:#afc1bf;margin:6px 0 18px}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;margin:22px 0}article{padding:21px;border:1px solid #374449;border-top:3px solid var(--ink);background:#121c20;border-radius:8px}audio,button{display:block;width:100%;margin:10px 0}button{padding:10px;text-align:left;background:#081015;border:1px solid #3c4c52;cursor:pointer;border-radius:4px}button:hover,button[aria-pressed=true]{background:var(--ink);color:#000}audio{height:42px}label{cursor:pointer}input{accent-color:#88ebc5}a{display:inline-block;margin-top:10px}</style><small>MONSTACKA / LYRIA 4</small><h1>Sound study</h1><p>Play a full take or jump to a ten-second passage. The labels describe the brief, not isolated instruments. Both previews are loudness-adjusted.</p><label><input type="checkbox" id="loop"> Repeat selected passage</label><main></main><script>
+const takes=[['Rubber & Glass','01 / CONTAINMENT','#9fe8ce',['Stretchy bass','Glass & valves','Creature calls','Full groove']],['Creep Machine','05 / INTEGRATION','#ffaf87',['Mechanical ticks','Heartbeat & bass','Full groove']]];
+let current,limit=null,from=0,selected=null;
+function reset(){selected?.setAttribute('aria-pressed','false');selected=null;limit=null}
+function switchTo(audio){if(current!==audio){current?.pause();reset();current=audio}}
+for(const [name,floor,color,labels] of takes){
+ const card=document.createElement('article');card.style.setProperty('--ink',color);document.querySelector('main').append(card);
+ card.innerHTML=`<small>${floor}</small><h2>${name}</h2><audio controls preload="auto" src="${name}.ogg"></audio>`;
+ const audio=card.querySelector('audio');audio.onplay=()=>switchTo(audio);
+ audio.onseeking=()=>{if(current===audio&&limit!==null&&(audio.currentTime<from-.02||audio.currentTime>limit+.25))reset()};
+ audio.ontimeupdate=()=>{if(current===audio&&limit!==null&&audio.currentTime>=limit){if(document.querySelector('#loop').checked){audio.currentTime=from;audio.play()}else{audio.pause();reset()}}};
+ labels.forEach((label,i)=>{const b=document.createElement('button');b.textContent=`0:${i}0   ${label}`;card.append(b);b.onclick=()=>{switchTo(audio);reset();selected=b;b.setAttribute('aria-pressed','true');from=i*10;limit=from+10;audio.currentTime=from;audio.play()}});
+ const full=document.createElement('button');full.textContent='Play entire take';full.onclick=()=>{switchTo(audio);reset();audio.currentTime=0;audio.play()};card.append(full);
+ const a=document.createElement('a');a.href=name+'.mp3';a.textContent='Original MP3';card.append(a);
+}
+</script></html>
