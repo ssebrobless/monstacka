@@ -37,7 +37,7 @@ export async function loadCirculation(){
   needlePlate=print(dial,dial.width,dial.height,neutral,amount*.65,12);
   hide=[[1.06,.94,.84],[.94,.79,1.08],[1.05,1.04,.79]].map(tone=>print(membrane,768,624,tone,amount*.85,10));
  }
- let advance,marker,landing,needle,needleTime,outgoing,retrieval,clear;
+ let advance,marker,landing,needle,needleTime,outgoing,retrieval;
  const strokes=[-1,-1];
  // Short damped responses, sampled from the game clock (pause freezes them).
  let strike=-1,land=-1;
@@ -47,13 +47,12 @@ export async function loadCirculation(){
  function jarKick(t){return settle(t-exchange.at,57)*1.7+settle(t-land,82)*.65}
  const exchange={at:-1,old:null,port:-1,into:-1,from:-1,flowAt:-1};
  function reset(){
-  advance=exchange.at=exchange.flowAt=land=strike=-1;marker=landing=clear=null;needle=needleTime=0;
+  advance=exchange.at=exchange.flowAt=land=strike=-1;marker=landing=null;needle=needleTime=0;
   outgoing=exchange.port=-1;retrieval=false;strokes.fill(-1);
  }
  reset();
  function event(e,s){
   if(e.type==='lock'){landing=e;land=s.time}
-  if(e.type==='clear')clear={rows:e.rows,at:s.time};
   if(e.type==='attack'||e.type==='guarded'||e.type==='clear'||(e.type==='warning'&&e.id>=0))strike=s.time;
   if(e.type==='hold'){
    retrieval=e.retrieved;exchange.at=s.time;exchange.old=null;
@@ -142,7 +141,7 @@ export async function loadCirculation(){
   }
   c.restore();
  }
- function tissue(c,s,reduce,beat,steam){
+ function tissue(c,s,reduce,beat,steam,life){
   const floor=+missions[s.config.room].id[0];
   if(floor<3)return;
   const size=(floor-2)/3,t=reduce?0:s.time;
@@ -157,7 +156,8 @@ export async function loadCirculation(){
    const frame=35-Math.abs((Math.floor(t*10)+phase)%70-35);
    const recoil=reduce?0:settle(t-strike-(.025*phase%0.09),38);
    c.save();c.translate(x,y);c.scale(mirror,1+.05*recoil);c.rotate(angle);
-   const w=width*(.42+size*.58)*(1+(reduce?0:beat*.04));
+   const tension=life?life.pressure*.06-life.clear*.12-life.relief*.045:0;
+   const w=width*(.42+size*.58)*(1+(reduce?0:beat*.04+tension));
    const sx=(frame%6)*128,sy=Math.floor(frame/6)*104,skin=hide[phase%3];
    c.shadowColor='#120205ee';c.shadowBlur=7;c.shadowOffsetY=5;
    c.drawImage(skin,sx,sy,128,104,-w/2,-w*.4,w,w*.81);
@@ -191,11 +191,11 @@ export async function loadCirculation(){
    c.restore();
   }
  }
- function instruments(c,s,ui,reduce,controls){
+ function instruments(c,s,ui,reduce,controls,life){
   const mission=roomRules(s.config),final=finale(s),ports=reserveSlots(s);
   const damage=Math.min(1,s.score/mission.hp);
   const pressure=final?damage*.63+(s.surge?.16:0)+(s.incoming>=0?.21:0):Math.min(1,damage*.45+(ui.priority?.amount||0)*.4+s.guard.length*.15);
-  const target=Math.min(1,pressure);
+  const target=life?Math.min(1,Math.max(0,pressure*.68+life.pressure*.45-life.relief*.34)):Math.min(1,pressure);
   const elapsed=s.time-needleTime;needleTime=s.time;
   needle=reduce||elapsed<0?target:needle+(target-needle)*(1-Math.exp(-elapsed*9));
   const k=Math.round(needle*39);
@@ -261,17 +261,6 @@ export async function loadCirculation(){
    c.save();text(c,'SHIELD',239,54,92,tint[6]);
    c.strokeStyle=tint[6];c.lineWidth=4;c.globalAlpha=reduce?.8:.75+.18*Math.cos(s.time*4);
    for(const edge of [x,x+w]){const dir=edge===x?1:-1;c.beginPath();c.moveTo(edge,y+h-59);c.lineTo(edge,y+h);c.lineTo(edge+dir*55,y+h);c.stroke()}
-   c.restore();
-  }
-  if(clear&&s.time-clear.at<.34){
-   const t=(s.time-clear.at)/.34;
-   c.save();c.beginPath();c.rect(x,y,w,h);c.clip();
-   c.globalAlpha=(1-t)*.65;c.fillStyle=clear.rows.length>=4?'#ffcf82':'#aefae1';
-   for(const row of clear.rows){
-    const py=y+(row+.5)*unit;
-    const span=reduce?w/2:(1-t)*w/2;
-    c.fillRect(x,py-2,span,4);c.fillRect(x+w-span,py-2,span,4);
-   }
    c.restore();
   }
   if(!marker||s.status!=='playing')return;

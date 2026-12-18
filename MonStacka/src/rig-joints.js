@@ -11,14 +11,14 @@ function chompWave(t){
  const c=t%.45;
  return c<.2?ease(c/.2):c<.25?1:c<.3?1-2*(c-.25)/.05:-1+(c-.3)/.15;
 }
-function emoteFrame(id,age,brace=0,landed=false){
+function emoteFrame(id,age,brace=0,landed=false,power=1){
  const dur=EMOTE_SECONDS[id];
  if(age<0||(landed&&age>=.46))return null;
  const u=age/dur;
  const env=landed||u>=1?0:u<.14?ease(u/.14):1-((u-.14)/.86)**1.6;
  // A landing is its own gesture, including after a hard drop that skipped
  // anticipation. Neither a rotation nor a pause starts a new gesture.
- const hit=landed?Math.sin(Math.PI*ease(age/.46))**.65:0;
+ const hit=landed?power*Math.sin(Math.PI*ease(age/.46))**.65:0;
  const tense=brace+hit;
  const look=landed?0:Math.sin(TAU*age*.64)*.5;
  const e={age,env,eye:0,eyeY:0,dart:0,open:0,chomp:0,lash:0,flap:0,blink:0,sniff:0,strain:0,mouth:0,thread:0,flare:0,wob:0};
@@ -46,6 +46,31 @@ function emoteFrame(id,age,brace=0,landed=false){
    e.flare=Math.max(0,e.chomp)*.8+.65*hit;e.eye=.16*env;e.eyeY=-.31*hit;e.dart=.5*env;
  }
  e.brace=brace;e.hit=hit;e.landed=landed;
+ return e;
+}
+// Ambient reaction of a settled monster, from the same gestures as the spawn
+// emote: brace is the pre-impact tension, hit>=0 a flinch (age in seconds,
+// scaled by hp quarters), and the rest are quantized levels so frames can be
+// cached and shared. Adds a small gaze offset and species-specific unease.
+function awareFrame(id,age,a){
+ const dur=EMOTE_SECONDS[id],distress=a.distress/3,relax=a.relax/3,brace=a.brace/4;
+ const base=brace+.3*distress;
+ let e=a.hit>=0?emoteFrame(id,a.hit/30,base,true,a.hp/4):null;
+ e??=emoteFrame(id,age+dur,base);
+ e.gx=a.gx/2;e.gy=a.gy/2;
+ e.eye+=.09*distress-.04*relax;
+ e.eyeY+=.08*relax;
+ e.dart=Math.max(e.dart,.6*distress);
+ e.blink=Math.max(e.blink,.9*distress*Math.max(0,Math.sin(age*TAU*.7))**8);
+ switch(id){
+  case 0:e.mouth+=.35*distress;break;
+  case 1:e.lash+=.18*distress;break;
+  case 2:e.thread+=.6*distress;break;
+  case 3:e.open+=.2*relax+.08*distress;break;
+  case 4:e.flap+=.25*distress;break;
+  case 5:e.sniff+=.5*relax;e.strain+=.5*distress;break;
+  default:if(a.hit<0)e.chomp+=.18*relax-.12*distress;
+ }
  return e;
 }
 const biteLine=[[0,36],[8,36],[9,46],[34,20],[41,9],[41,36],[46,39],[59,15],[70,41],[74,41],[84,15],[96,38],[100,37],[107,15],[118,34],[122,33],[123,7],[139,20],[143,20]];
@@ -101,12 +126,12 @@ function jointLayer(c,p,image,phase,time,manual,E=null){
   const pulse=.5+.5*Math.sin((E.age-p.eyeDelay)*TAU*2.5);
   const sx=1+E.eye*pulse,sy=sx*(1+E.eyeY);
   const gaze=feature==='Gaze';
-  const dx=gaze?p.dir*phase(p.delay)*Math.min(5,w*.14)+E.dart*swing(p.eyeDelay,2)*Math.min(7,w*.22):0;
-  const dy=gaze?wave*Math.min(2,h*.06)+E.brace*Math.min(4,h*.14):0;
+  const dx=gaze?p.dir*phase(p.delay)*Math.min(5,w*.14)+E.dart*swing(p.eyeDelay,2)*Math.min(7,w*.22)+(E.gx||0)*Math.min(6,w*.2):0;
+  const dy=gaze?wave*Math.min(2,h*.06)+E.brace*Math.min(4,h*.14)+(E.gy||0)*Math.min(4,h*.14):0;
   pivot(p.eye[0],p.eye[1],dx,dy,sx,sy);
  }else if(feature==='Gaze'){
   const dart=E?E.dart*swing(0,1.65):0;
-  pivot(0,0,p.dir*phase(p.delay)*Math.min(5,w*.14)+dart*7,wave*Math.min(2,h*.06)+(E?.brace??0)*5);
+  pivot(0,0,p.dir*phase(p.delay)*Math.min(5,w*.14)+dart*7+(E?.gx||0)*Math.min(6,w*.2),wave*Math.min(2,h*.06)+(E?.brace??0)*5+(E?.gy||0)*Math.min(4,h*.14));
  }else if(part==='Eye and teeth'&&feature==='Reflections'){
   const kk=E?Math.min(1.7,k+E.blink):k;
   pivot(184,172,0,4*kk,1,1-.12*kk);
@@ -174,4 +199,4 @@ function prepareJoints(parts,images){
  });
 }
 
-export { jointLayer, prepareJoints, emoteFrame };
+export { jointLayer, prepareJoints, emoteFrame, awareFrame };

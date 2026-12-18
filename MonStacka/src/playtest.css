@@ -1,0 +1,11 @@
+.trial{width:min(650px,94vw);max-height:88vh;padding:0;background:#0b191c;color:#efefdc;border:1px solid #607a78;border-radius:10px;box-shadow:0 16px 65px #000b;user-select:text;font:16px/1.5 'Segoe UI',sans-serif;color-scheme:dark}
+.trial::backdrop{background:#010707d9}
+.trial form{padding:0 24px 24px}
+.trial header,.trial section{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.trial header{position:sticky;top:0;background:#0b191c;border-bottom:1px solid #42635c;padding:12px 0;font:30px 'Seb Hand',sans-serif;color:#a8e9d0}
+.trial button,.trial select,.trial textarea{padding:8px 12px;border:1px solid #56746f;border-radius:5px;background:#182e30;font:16px 'Segoe UI',sans-serif;color:inherit}
+.trial button:hover,.trial button[aria-pressed=true],.trial #trial-export{background:#a8e9d0;color:#061515}
+.trial output,.trial p{display:block;color:#acc3c1;font-size:14px;margin:14px 0}
+.trial fieldset{border:0;border-bottom:1px solid #2c4141;margin:0 0 15px;padding:5px 0 12px}
+.trial legend{padding:0}.trial fieldset label{display:inline-block;margin-right:14px;cursor:pointer;color:#9fd5cc}
+.trial input{accent-color:#a8e9d0;margin-right:6px}.trial form>label{display:block;margin-top:14px}.trial select,.trial textarea{width:100%;display:block;margin-top:6px}

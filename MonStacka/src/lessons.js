@@ -11,9 +11,9 @@ export const arrivals=room=>missions[room].enemies.filter(id=>introductions[id]=
 const demonstrations=[
  ['Adrenaline Rush','Watch the floor. Rush wakes the pressure pump.','The boost can raise the floor. Keep the stack low.','Alert boosts line points by half while the stack is at the danger line.'],
  ['Sedating Spit','Look at your two charge lights. Spit drains them.','Clear a line to wash the spit away.','Sedate slows the next fall and gives you longer to lock.'],
- ['Calculated Prediction','A fifth rotation marks your piece. Try one more turn.','The mark cuts line points. Stop at four turns per piece.','Calculation reveals two extra pieces in the gold slots.'],
+ ['Calculated Prediction','A fifth rotation marks your piece. Try one more turn.','The mark cuts line points. Stop at four turns per piece.','Calculation reveals two extra pieces. Turns are safe for eight seconds.'],
  ['Insatiable Hunger','Watch the highest monster. Hunger eats a whole piece.','The top monster is gone. Plan around the gap.','Digest eats up to eight waste cells, even without a line clear.'],
- ['Vision Loss','Watch the pile as the lights dim.','Use the outlines to land while the colors fade.','Echo Guide restores a bright landing outline.'],
+ ['Vision Loss','Watch the pile as the lights dim.','Use the outlines to land while the colors fade.','Echo Guide lights your landing and blocks dimming for eight seconds.'],
  ['Resilient Cells','Watch the bottom center. A claimed monster can block a clear.','Clear another row to free the marked monster.','Stitch seals a buried hole. Look for the new patch.'],
  ['Guard Pressure','Watch the bottom of the chamber. The floor will lift.','Drop the long piece into the gap to vent the raised floor.','Guard Break vents one raised row and arms a shield for the next hit.']
 ];
@@ -21,7 +21,7 @@ const demonstrations=[
 export const reserveLessons={2:'reserve1',4:'reserve2'};
 export function lesson(id,size,{basics=false}={}){
  const [enemy,watch,react,result]=demonstrations[id];
- const config={mode:'campaign',room:introductions[id],size,seed:617,assists:true,circulation:true};
+ const config={mode:'campaign',room:introductions[id],size,seed:617,assists:true,circulation:true,revision:3};
  const bank=reserveLessons[id],slot=bank&&bank.slice(-1),guard=id===6;
  let state,phase=0,remaining=0;
  function board(kind){
@@ -41,13 +41,14 @@ export function lesson(id,size,{basics=false}={}){
  if(basics)stages.push(
   S('basic','enemy','Controls · Move','Slide the piece sideways.','right','Move',undefined,'left'),
   S('basic','enemy','Controls · Rotate','Turn it a quarter turn.','cw','Rotate'),
+  S('basic','enemy','Controls · Soft drop','Lower the monster a step. Hold this key during play to bring it down faster.','soft','Lower'),
   S('setup','enemy','Controls · Drop','Hard drop locks the piece at once. The lesson then resets the board.','drop','Drop')
  );
  stages.push(
   S('enemy','enemy','Enemy · '+enemy,watch,id===2?'cw':'next','Trigger attack',HZ),
   S('react','enemy','Enemy · '+enemy,react,'drop','Land the piece'),
   S('turn','friend','Your turn',`Now try ${names[id]} on your side. Two lights are already charged.`,'next','Take the free piece'),
-  S('step','friend','Friendly · '+ABILITIES[id],`Store ${names[id]} in Hold. Watch the specimen jar on the left.`,'hold','Store'),
+  S('step','friend','Friendly · '+ABILITIES[id],`Your assists are on the left. Store ${names[id]} in the Hold jar.`,'hold','Store'),
   S('step','friend','Hold · Stored','Place the replacement to unlock Hold again.','drop','Place replacement'),
   S('step','friend','Hold · Swap back',`Retrieve ${names[id]} from the jar. Its outline will light up.`,'hold','Retrieve')
  );
@@ -69,7 +70,7 @@ export function lesson(id,size,{basics=false}={}){
   if(action!==st.action&&action!==st.also)return [];
   let events=[];
   switch(st.kind){
-   case 'basic':events=step(state,[action]);break;
+   case 'basic':events=step(state,[action,'-'+action]);break;
    case 'setup':events=step(state,[action]);setup();break;
    case 'enemy':
     if(id===2)events=step(state,[action]);

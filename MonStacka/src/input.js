@@ -13,12 +13,17 @@ export function input({settings,menu,unlock,submit,back,navigate,accept,suspend,
  function reset(){held.clear()}
  window.addEventListener('pointerdown',unlock);
  window.addEventListener('keydown',e=>{
-  if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||menu.capturing)return;
+  if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||menu.capturing||e.target.closest?.('dialog'))return;
   unlock();const code=e.code;
   if(e.target.matches?.('input[type=text],textarea'))return;
   if(code==='KeyF'&&!keyName(code)){e.preventDefault();if(!e.repeat)fullscreen();return}
   if(menu.page){
    if(code==='Escape'||menu.page==='pause'&&keyName(code)==='pause'){e.preventDefault();if(!e.repeat)back();return}
+   if(code==='End'||code==='Home'){
+    const controls=document.querySelectorAll('.mm button:not(:disabled)');
+    if(controls.length){e.preventDefault();controls[code==='Home'?0:controls.length-1].focus()}
+    return;
+   }
    if(menu.page==='results'){
     // A last hard drop must not also activate the focused retry button.
     if(keyName(code)==='drop'){e.preventDefault();return}
@@ -39,6 +44,7 @@ export function input({settings,menu,unlock,submit,back,navigate,accept,suspend,
  document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend()});
  function poll(){
   const pad=navigator.getGamepads?.()?.find(p=>p?.connected);
+  if(pad&&document.querySelector('dialog[open]'))return;
   if(!pad){if(attached!==null){attached=null;pads.clear();suspend()}return}
   if(attached!==null&&attached!==pad.index){suspend();pads.clear()}
   attached=pad.index;

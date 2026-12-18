@@ -38,7 +38,7 @@ test('basic controls open the first encounter only and leave the guided board un
  const basic=lesson(6,0,{basics:true});
  const actions=[];
  while(basic.prompt.action!=='next'){actions.push(basic.prompt.action);basic.advance(basic.prompt.action)}
- assert.deepEqual(actions,['right','cw','drop']);
+ assert.deepEqual(actions,['right','cw','soft','drop']);
  const fresh=lesson(6,0);
  assert.equal(JSON.stringify(basic.state.cells),JSON.stringify(fresh.state.cells));
  assert.deepEqual(basic.state.piece,fresh.state.piece);
@@ -100,7 +100,7 @@ register('data:text/javascript,'+encodeURIComponent(`export async function load(
 function el(){
  const kids={};
  return {dataset:{},hidden:false,textContent:'',className:'',src:'',blur(){},append(){},
-  set innerHTML(v){},querySelector:q=>kids[q]??={hidden:false,textContent:'',dataset:{},blur(){},src:''},kids};
+  set innerHTML(v){},querySelector:q=>kids[q]??={hidden:false,textContent:'',dataset:{},focus(){},src:''},kids};
 }
 globalThis.document={createElement:el};
 const {createLessonView}=await import('../src/lesson-view.js');

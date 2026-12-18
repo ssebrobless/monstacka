@@ -13,6 +13,7 @@ const INITIAL = [1, 2, 0, 0, 1, 3, 0];
 const OFFSETS = [[0, 0], [1, 0], [0, 1], [0, 0]];
 const BAR_OFFSETS = [[0, 1], [2, 0], [0, 2], [1, 0]];
 const STILL = [[0, 0]];
+const HALF_TURN = [[0,0],[-1,0],[1,0],[0,1]];
 const KL = [[0, 0], [-1, 0], [-1, 1], [0, -2], [-1, -2]];
 const KR = [[0, 0], [1, 0], [1, 1], [0, -2], [1, -2]];
 const rev = t => t.map(([x, y]) => [-x, -y]);
@@ -114,12 +115,12 @@ export function bottom(s) {
   while (fitsG(g, s.cols, s.rows, p.id, p.rot, p.x, y + 1)) y++;
   return y;
 }
-function rotatePiece(g, cols, rows, p, turn) {
+function rotatePiece(g, cols, rows, p, turn, forgiving = false) {
   const id = p.id, from = (INITIAL[id] + p.rot) % 4, to = (from + turn) % 4;
   const rot = (p.rot + turn) % 4, box = id === 0 ? BAR_OFFSETS : OFFSETS;
   const x = p.x + (id === 2 ? 0 : box[to][0] - box[from][0]);
   const y = Math.max(-HIDDEN_ROWS, p.y + (id === 2 ? 0 : box[to][1] - box[from][1]));
-  const kicks = id === 2 || turn === 2 ? STILL : id === 0 ? BAR[turn === 1 ? from : (to + 2) % 4] : NORMAL[from];
+  const kicks = id === 2 ? STILL : turn === 2 ? (forgiving ? HALF_TURN : STILL) : id === 0 ? BAR[turn === 1 ? from : (to + 2) % 4] : NORMAL[from];
   for (const [dx, dy] of kicks) {
     if (!fitsG(g, cols, rows, id, rot, x + dx, y - dy)) continue;
     p.x = x + dx; p.y = y - dy; p.rot = rot;
@@ -256,6 +257,10 @@ function startSpit(s, ev) {
   ev.push({ type: 'attack', id: 1, text: 'spit' });
 }
 function startVision(s, ev) {
+  if (s.config.revision === 3 && active(s) === 4) {
+    ev.push({ type: 'relief', id: 4, text: 'echo' });
+    return;
+  }
   s.vision = s.time + Math.min(7, 4 + tier(s) * 0.3);
   ev.push({ type: 'attack', id: 4, text: 'vision' });
 }
@@ -355,7 +360,7 @@ function enemyClocks(s, ev) {
     if (has(s, 6) && !pressureRow(s, ev, 'rush')) return;
   }
   if (has(s, 1) && t >= s.spitAt) { startSpit(s, ev); s.spitAt = Math.max(s.spit, t) + 15; }
-  if (has(s, 4) && t >= s.visionAt) { startVision(s, ev); s.visionAt = s.vision + 12; }
+  if (has(s, 4) && t >= s.visionAt) { startVision(s, ev); s.visionAt = Math.max(t, s.vision) + 12; }
   if (has(s, 5) && t >= s.claimAt) { claimOne(s, ev); s.claimAt += 10; }
   expireGuards(s, ev);
   if (relay(s) && s.boost <= t) s.guardElapsed = 0;
@@ -413,7 +418,8 @@ function resolveRows(s, ev) {
     if (rel.length) { shiftCleared(s, rel); cleared += rel.length; rows.push(...rel); }
   }
   s.lines += cleared;
-  s.score += Math.round(SCORE_TABLE[Math.min(4, cleared)] * mult * (alert ? 1.5 : 1)) + (active(s) >= 0 ? 200 * cleared : 0);
+  const perLine = s.config.revision === 3 ? 60 : 200;
+  s.score += Math.round(SCORE_TABLE[Math.min(4, cleared)] * mult * (alert ? 1.5 : 1)) + (active(s) >= 0 ? perLine * cleared : 0);
   ev.push({ type: 'clear', count: cleared, text: alert ? 'alert' : mult < 1 ? 'penalty' : '', rows });
   if (relieved && fx(s)) ev.push({ type: 'relief', id: 1, count: cleared, text: 'clear' });
   if (has(s, 3) && !finale(s)) {
@@ -477,6 +483,10 @@ export function releaseStored(s, ev = []) {
 
 // Missing mask means an earlier replay, practice or a non-campaign mode.
 export const knownAssist = (s,id) => s.config.unlocked == null || !!(s.config.unlocked & (1 << id));
+function activateTimed(s, id) {
+  s.activeId = id; s.activeEnd = s.time + 8;
+  if (s.config.revision === 3 && id === 4) s.vision = 0;
+}
 function resolveHold(s, id, ev) {
   s.fromHold = false;
   const lab = fx(s), need = chargeNeed(s);
@@ -490,7 +500,7 @@ function resolveHold(s, id, ev) {
   s.affected = 0; s.recent = '';
   if (TIMED[id]) {
     s.charge = 0;
-    s.activeId = id; s.activeEnd = s.time + 8;
+    activateTimed(s, id);
     ev.push({ type: 'assist', id, count: 0, text: ABILITIES[id] });
     return true;
   }
@@ -552,8 +562,9 @@ function landPrepared(s, ev) {
     ev.push({ type: 'reserve', id, count: k, text: 'kept' });
     return;
   }
+  if (s.config.revision === 3) s.score += 50;
   if (TIMED[id]) {
-    s.activeId = id; s.activeEnd = s.time + 8; s.score += 150;
+    activateTimed(s, id); s.score += 150;
     ev.push({ type: 'assist', id, count: 0, text: ABILITIES[id] });
   } else {
     const n = applyEffect(s, id, ev);
@@ -646,7 +657,7 @@ function lockPiece(s, ev) {
     if (resolveHold(s, p.id, ev) && trigger) {
       s.combo = s.drops - s.lastAssist <= 6 ? s.combo + 1 : 1;
       s.lastAssist = s.drops;
-      s.score += 150 + 100 * (s.combo - 1);
+      s.score += s.config.revision === 3 ? 75 + 25 * Math.min(3, s.combo - 1) : 150 + 100 * (s.combo - 1);
       if (p.id === 5 && s.affected) s.score += 120;
       if (p.id === 3 || p.id === 6) s.score += s.affected * (p.id === 3 ? 40 : 20);
       if (danger && (p.id === 0 || ((p.id === 3 || p.id === 6) && s.affected))) s.score += 300;
@@ -725,8 +736,8 @@ function press(s, key, ev) {
     }
     case 'cw': case 'ccw': case 'flip': {
       s.inputs++;
-      if (!rotatePiece(grid(s), s.cols, s.rows, p, ROTATE_TURN[key])) break;
-      if (has(s, 2) && ++s.turns > 4 && s.penalty === 1) markPenalty(s, ev);
+      if (!rotatePiece(grid(s), s.cols, s.rows, p, ROTATE_TURN[key], s.config.revision === 3)) break;
+      if (has(s, 2) && !(s.config.revision === 3 && active(s) === 2) && ++s.turns > 4 && s.penalty === 1) markPenalty(s, ev);
       afterMove(s);
       ev.push({ type: 'rotate', id: p.id, x: p.x, count: p.rot });
       break;

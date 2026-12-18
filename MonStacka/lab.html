@@ -33,8 +33,26 @@
   <div class="keys"><kbd>← →</kbd> Move <kbd>↓</kbd> Soft drop <kbd>↑ Z A</kbd> Rotate <kbd>C</kbd> Hold <kbd>Space</kbd> Drop <kbd>P</kbd> Pause <kbd>R</kbd> Reset <kbd>F</kbd> Full screen</div>
  </section>
  <aside>
-  <div class="tabs" role="group" aria-label="Tools"><button data-tab="abilities" aria-pressed="true">Abilities</button><button data-tab="board">Board</button><button data-tab="balance">Balance</button></div>
+  <div class="tabs" role="group" aria-label="Tools"><button data-tab="abilities" aria-pressed="true">Abilities</button><button data-tab="board">Board</button><button data-tab="balance">Balance</button><button data-tab="feel">Feel</button></div>
   <div class="scroll">
+   <section id="feel" hidden>
+    <h2>Gameplay feel</h2>
+    <p id="vitals"></p>
+    <button id="inspectRig">Monster surgery</button>
+    <h2>Line release</h2>
+    <div class="group" id="release"><button value="1">1</button><button value="2">2</button><button value="3">3</button><button value="4">4</button></div>
+    <p>Resets the board to a gap. Press Space to fire. Try different impact levels or switch the music response off.</p>
+    <label class="row">Movement<select id="handling"><option value="classic">110 ms · instant</option><option value="precise">150 ms · 35 ms</option><option value="fast">80 ms · 12 ms</option></select></label>
+    <label class="row">Landing<select id="impactScale"><option value=".5">Light</option><option value="1" selected>Standard</option><option value="1.5">Heavy</option></select></label>
+    <label class="row">Reactions<select id="reactions"><option value="0">Still</option><option value="1" selected>Natural</option><option value="2">Expressive</option></select></label>
+    <label class="row">Clears<select id="clearStyle"><option value="wet">Suction</option><option value="quiet">Minimal</option></select></label>
+    <label class="row">Audio<select id="adaptive"><option value="1">Adaptive</option><option value="0">Base mix</option></select></label>
+    <p>Lock delay is adjustable under Balance. These settings affect practice only.</p>
+    <textarea id="feelNotes" rows="3" placeholder="What would you keep?" aria-label="Feel notes"></textarea>
+    <button id="saveFeel">Save preferences</button>
+    <h2>Review a private playtest</h2>
+    <input type="file" id="reviewTrial" accept=".json" aria-label="Feedback JSON"><p id="trialReport"></p>
+   </section>
    <section id="abilities">
     <label class="row">Circulation prototype<input id="circuit" type="checkbox" checked></label>
     <div id="circuitTools">
@@ -105,5 +123,14 @@
   <footer>Practice only · No saves or records</footer>
  </aside>
 </main>
+<dialog class="trial" id="surgery" aria-label="Monster surgery"><form method="dialog">
+ <header><strong>Monster surgery</strong><button>Close</button></header>
+ <select id="species" aria-label="Specimen"></select>
+ <canvas width="480" height="480" id="specimen" aria-label="Toggle tissue cells"></canvas>
+ <output id="remaining"></output>
+ <div class="group" id="cuts"><button type="button">1</button><button type="button">2</button><button type="button">3</button><button type="button">4</button></div>
+ <p>Click the specimen or a numbered cell to remove or restore it.</p>
+ <section><button type="button" id="turnRig">Rotate 90°</button><button type="button" id="restoreRig">Restore all</button></section>
+</form></dialog>
 <script type="module" src="./src/lab.js"></script>
 </body></html>

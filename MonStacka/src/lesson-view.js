@@ -20,16 +20,17 @@ export function createLessonView(stage,settings,{reset,emit,finish}){
   find('img').src=`./assets/monster${id}.png`;
   find('span').textContent=`${names[id]} · ${current.phase+1}/${current.total}${ids.length>1?` · ${index+1} of ${ids.length}`:''}`;
   find('strong').textContent=paused?'Paused':title;
-  find('p').textContent=paused?'Practice is frozen. Resume, skip this monster, or leave practice.':body;
+  find('p').textContent=paused?'Practice is frozen. Resume with Escape or use Tab to choose another action.':body;
   const exit=preview?'Return to lab':collection?'Back to collection':'Begin room';
   const done=current.last?(last?exit:'Next monster'):label;
   const keys=also?`${keyFor(also)}/${keyFor(action)}`:keyFor(action);
   perform.textContent=paused?'Resume':`${keys} · ${done}`;
   skip.textContent=last?(preview||collection?exit:'Skip practice'):'Skip this monster';
-  skip.hidden=current.last&&last;
+  skip.hidden=current.last&&last||paused&&last;
   leave.hidden=!paused;
-  perform.blur();
+  leave.textContent=last?exit:'Leave all practice';
   panel.hidden=false;
+  perform.focus({preventScroll:true});
  }
  function start(){current=lesson(ids[index],size,{basics:ids[index]===6&&!collection});paused=false;reset();show()}
  function close(){paused=false;panel.hidden=true;finish(ids)}

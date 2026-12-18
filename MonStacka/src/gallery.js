@@ -885,7 +885,7 @@ function instruments(c,s,spec,down,opts){
   label('Hold',356,58,79);label('Next',1310,58,125);
   // The physical specimens are above the room, not holes in a CRT.
   opts.circuit.delivery(c,s,smallPiece,opts.reduce);
-  opts.circuit.instruments(c,s,readout,opts.reduce,opts.controls);
+  opts.circuit.instruments(c,s,readout,opts.reduce,opts.controls,opts.organism);
   for(const y of [553,643])staticGlass(c,72,y,159,33,2);
  }else{
  label('Hold',held,labBench?69:310,145);label('Next',next,labBench?69:310,145);
@@ -1013,10 +1013,12 @@ function instruments(c,s,spec,down,opts){
    path(c,[x,y,x+l*Math.sin(angle),y-l*Math.cos(angle)],null,'#601a12',2.8);
    if(signal&&i===0)glow(c,x,y-8,25,gold,.4);
   });
- deckSpace(c);label(spec?'Level':mode==='sprint'?'Sprint':'Score',800,747,235);
+ deckSpace(c);label(spec?s.config.circulation?'Building':'Level':mode==='sprint'?'Sprint':'Score',800,747,235);
  rect(c,677,759,246,69,'#05181a',4);
  const top=spec?s.config.circulation?`INTEGRITY ${Math.max(0,Math.ceil(100*(1-s.score/spec.hp)))}%`:`HP ${Math.max(0,spec.hp-s.score)} / ${spec.hp}`:mode==='sprint'?`${s.lines}/40 LINES`:mode==='training'?`${s.streak} STREAK`:String(s.score);
- screenLine(c,top,800,786,25,gold,228);screenLine(c,`${spec?.id??''}  ${timer}`,800,815,25,mint,225);
+ screenLine(c,top,800,786,25,gold,228);
+ const lower=s.config.circulation?`${s.score} / ${spec.hp} PTS`:`${spec?.id??''}  ${timer}`;
+ screenLine(c,lower,800,815,25,mint,225);
  if(labBench)staticGlass(c,677,759,246,69,4);
   const pull=down('soft'),dir=Number(down('right'))-Number(down('left'));
  c.save();c.translate(538,826);c.rotate(dir*.34);c.scale(1,pull?.76:1);shadowPhoto(c,switches.lever,-28,-104,56,104,7);c.restore();
@@ -1074,7 +1076,8 @@ export function matchFrame(s,opts,down,voice,frozen=false){
  clock=s.time;paused=frozen;const spec=roomRules(s.config);
  g.drawImage(base,0,0);pulseHarness(g,opts.readout?.rhythm);if(!labBench)wetLive(g);breathe(g);
  if(!labBench&&!reduce&&clock<flashUntil){for(const sx of [464,1136])glow(g,sx,484,145,palette[tint],.32*(flashUntil-clock))}
- const shake=opts.circuit&&!reduce?opts.circuit.shake(clock):0;
+ const pulse=opts.organism;
+ const shake=opts.circuit&&!reduce?opts.circuit.shake(clock)*(opts.impactScale??1)*(1+(pulse?.clear??0)*Math.min(2,(pulse?.lines??0)*.35)):0;
  if(shake){
   // Displace only the steel banks, not the well, reticles or CRT typography.
   for(const x of [26,1244])g.drawImage(base,x,252,330,476,x,252+shake,330,476);
@@ -1116,7 +1119,7 @@ export function matchFrame(s,opts,down,voice,frozen=false){
 export function foreground(s,opts){
  if(!opts.circuit)return;
  livingRack(g,opts.readout?.rhythm);
- opts.circuit.tissue(g,s,reduce,opts.readout?.rhythm?.heart??0,img.steam);
+ opts.circuit.tissue(g,s,reduce,opts.readout?.rhythm?.heart??0,img.steam,opts.organism);
 }
 export function beginExit(s){
  const {x,y,w,h,unit:u}=field(),bodies=[];

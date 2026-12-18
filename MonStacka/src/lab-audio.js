@@ -50,6 +50,8 @@ export function createLabAudio() {
   const buffers = {}, loading = {}, voices = new Set(), lastAt = {};
   const beds = {};
   let generation=0,sedated=false,decoded=false,noiseBuf=null;
+  // Latest organism (optional extra argument of event/update); `ended` after a loss until the next live update.
+  let org=null,ended=false,prevPhase=0,prevRelief=0;
 
   function ensureCtx() {
     if (!ctx) {
@@ -236,8 +238,18 @@ export function createLabAudio() {
     ready();
   }
 
-  function event(e, s) {
+  function event(e, s, organism) {
     if (!active || !ctx || !e) return;
+    if (organism) org = organism;
+    if (e.type === 'lose') { // restrained shutdown: beds and cues sink away, one slow tape-down drip
+      if (ended) return;
+      ended = true;
+      const now = ctx.currentTime;
+      for (const k in beds) if (beds[k]) { beds[k].g.gain.cancelScheduledValues(now); beds[k].g.gain.setTargetAtTime(0, now, 0.4); }
+      play('drip', {gain: 0.2, rate: 0.7, rateTo: 0.45, glide: 0.8, fade: 0.2});
+      return;
+    }
+    if (ended) return;
     if(!decoded){
       const token=generation;
       ready().then(()=>{if(token===generation)event(e,s)});
@@ -314,12 +326,23 @@ export function createLabAudio() {
     }
   }
 
-  function update(s) {
+  function update(s, organism) {
     if (!ctx || !active || !s) return;
+    if (organism) org = organism;
+    if (s.status === 'lost') return;
+    if (ended && s.status === 'playing') ended = false;
+    if (ended) return;
     if (s.time < lastTime - 0.5) { stopVoices(); silenceBeds(); }
     lastTime = s.time;
     if (!beds.pressure) { if (buffers.bed) startBeds(); return; }
-    const p = s.guardElapsed > 0 ? clamp(s.guardElapsed / guardInterval(s)) : 0;
+    const od = org ? clamp(+org.danger || 0) : 0;
+    if (org) { // phase up: one slow low swell; relief: soft falling bubble
+      const ph = org.phase | 0, rl = clamp(+org.relief || 0);
+      if (prevPhase && ph > prevPhase) synth('phase', {f: 52, to: 40, dur: 0.7, type: 'sine', gain: 0.14, lp: 300, q: 1, gap: 1});
+      if (rl > 0.55 && prevRelief <= 0.55) play('small', {gain: 0.2, rate: 1.1, rateTo: 0.8, glide: 0.5, lp: 2600, dur: 0.6, fade: 0.2});
+      prevPhase = ph; prevRelief = rl;
+    }
+    const p = Math.max(s.guardElapsed > 0 ? clamp(s.guardElapsed / guardInterval(s)) : 0, od * 0.7);
     const k = 0.9 + 0.1 * Math.min(rate, 2);
     setBed(beds.pressure, p > 0.02 ? 0.04 + 0.2 * p * p : 0, (0.78 + 0.4 * p) * k, 420 + 1500 * p);
     const nowSedated=assistId(s)===1;
@@ -329,7 +352,7 @@ export function createLabAudio() {
   }
 
   function reset() {
-    generation++;sedated=false;
+    generation++;sedated=false;ended=false;org=null;prevPhase=prevRelief=0;
     stopVoices();
     silenceBeds();
     for (const k in lastAt) delete lastAt[k];

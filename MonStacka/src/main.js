@@ -8,6 +8,8 @@ import {createCues} from './lab-cues.js';
 import {createLabAudio} from './lab-audio.js';
 import {loadCirculation} from './circulation.js';
 import {signal,ambience} from './chamber.js';
+import {chamberEffects} from './chamber-effects.js';
+import {createTrial,feedbackPanel,saveJSON} from './playtest.js';
 import {createDock} from './docking.js';
 import {arrivals,introductions,unlocks} from './lessons.js';
 import {createLessonView} from './lesson-view.js';
@@ -28,16 +30,19 @@ scoreEnding(film,settings);
 const chamber=createCues(),ctx=$('screen').getContext('2d');
 const dock=createDock(ctx);
 const equipment=createLabAudio();
-let circuit,collection=false,returnPage='home';
+let circuit,effects,collection=false,returnPage='home';
+const trial=createTrial(),feedback=feedbackPanel(trial);
 function machineAudio(enabled){
  const level=settings.master*settings.effects/10000;
  equipment.sync(enabled&&!!campaignView.circuit,level===0,1,level);
 }
 function present(e,state){
+ if(mode==='playing'&&!replay)trial.event(e,state);
+ effects.event(e,state,field);
  gallery.event(e,state);
- if(state.config.circulation)signal(e,state,chamber,equipment,sound,circuit);
+ if(state.config.circulation)signal(e,state,chamber,equipment,sound,circuit,effects.view);
  else{
-  sound.event(e);
+  sound.event(e,true,effects.view);
   if(state.config.mode==='campaign')chamber.event(e,state);
  }
 }
@@ -45,7 +50,7 @@ const previewId=new URLSearchParams(location.search).get('lesson');
 const practiceOnly=/^[0-6]$/.test(previewId);
 const tutorial=createLessonView(stage,settings,{
  reset(){
-  chamber.reset();biology.reset();circuit.reset();equipment.reset();lights.clear();lag=0;
+  chamber.reset();biology.reset();circuit.reset();equipment.reset();effects.reset();lights.clear();lag=0;
   sound.pause(true);sound.pause(false);machineAudio(true);
  },
  emit(e,state){
@@ -71,7 +76,7 @@ function unlock(){
 }
 const menu=createMenu($('menu'),{
  get settings(){return settings},get config(){return s?.config},get progress(){return progress},get runs(){return profile.runs},get records(){return profile.records},get stats(){return stats},
- start,resume,play,retry,home,hall,fullscreen,exportReplay,importReplay,startFilm,
+ start,resume,play,retry,home,hall,fullscreen,exportReplay,importReplay,startFilm,feedback,
  practice,confirmStart,
  cancelStart(){if(returnPage==='hall')visitFloor(hallRoom);else menu.show(returnPage)},
  audition:(...args)=>sound.audition(...args),defaults:()=>defaults,
@@ -93,7 +98,7 @@ function clearSurface(){
  previous=performance.now();lag=phaseTime=0;
 }
 function home(){
- clearSurface();mode='home';s=null;replay=null;started=false;
+ trial.leave();clearSurface();mode='home';s=null;replay=null;started=false;
  gallery.prepare('entry',0,settings,progress);sound.pause(false);sound.scene('home',0);menu.show('home');
 }
 function button(parent,label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;parent.append(b);return b}
@@ -108,7 +113,7 @@ function hall(){
 }
 let hallRoom=0;
 function visitFloor(index){
- hallRoom=index;clearSurface();mode='hall';s=null;replay=null;
+ trial.leave();hallRoom=index;clearSurface();mode='hall';s=null;replay=null;
  const floor=+missions[index].id[0]-1;
  gallery.prepare('hall',index,settings,progress);sound.pause(false);sound.scene('hall',floor);
  doors=gallery.targets(); focus=doors.findIndex(d=>!progress.completed.includes(d.index));
@@ -139,7 +144,7 @@ function start(opts){
  if(opts.mode==='campaign'&&opts.room>progress.completed.length)return warn('Room locked.');
  const config=freshConfig(opts);
  if(config.mode==='campaign'){
-  config.size=3;config.circulation=true;
+  config.size=3;config.circulation=true;config.revision=3;
   config.unlocked=unlocks(Math.max(config.room,progress.completed.length-1));
  }
  const previous=profile.runs[config.mode]?.config;
@@ -166,23 +171,27 @@ function roomView(){
  field=gallery.threshold();biology.reset();
 }
 function renderRoom(frozen=false,state=s){
- const rhythm=frozen?null:sound.score(state);
+ const organism=effects.sample(state);
+ const rhythm=frozen?null:sound.score(state,1,organism);
+ organism.beat=settings.reduce?0:rhythm?.heart??0;
+ if(roomOptions===campaignView)campaignView.organism=organism;
  if(roomOptions===campaignView){
   const ui=campaignView.readout=chamber.readout(state,settings.controls);
   if(!settings.reduce&&settings.music&&settings.master)ui.rhythm=rhythm;
-  if(!frozen&&campaignView.circuit)ambience(state,ui,equipment);
+  if(!frozen&&campaignView.circuit)ambience(state,ui,equipment,organism);
  }
  gallery.matchFrame(state,roomOptions,mode==='lesson'?k=>lights.get(k)>state.tick:down,sound.voice,frozen);
  if(roomOptions===campaignView){
   chamber.draw(ctx,state,field,settings.reduce,settings.dither);
   gallery.foreground(state,campaignView);
+  effects.draw(state,field,campaignView);
   campaignView.circuit?.feedback(ctx,state,field,settings.reduce);
  }
 }
 function prepareRoom(){
  dock.finish();
  started=false;readHead=lastCheckpoint=0;
- chamber.reset();circuit.reset();equipment.reset();roomView();sound.pause(false);sound.scene('room',+missions[s.config.room].id[0]-1);
+ chamber.reset();circuit.reset();equipment.reset();effects.reset();roomView();sound.pause(false);sound.scene('room',+missions[s.config.room].id[0]-1);
 }
 function brief(){
  clearSurface();mode='brief';prepareRoom();
@@ -192,7 +201,7 @@ function brief(){
 }
 function resume(name){
  const run=profile.runs[name];if(!run)return;
- s=structuredClone(run.state);inputs=run.inputs.slice();replay=null;prepareRoom();started=true;play();
+ s=structuredClone(run.state);inputs=run.inputs.slice();replay=null;prepareRoom();trial.begin(s);started=true;play();
 }
 function retry(){if(!s||replay)return;start(s.config)}
 function teach(ids){
@@ -210,7 +219,7 @@ function play(){
  if(mode==='pause')roomView();
  clearSurface();started=true;mode='playing';sound.pause(false);machineAudio(true);
  if(fresh){
-  if(!replay){stats.plays++;checkpoint(profile,s,inputs);save()}
+  if(!replay){trial.begin(s);stats.plays++;checkpoint(profile,s,inputs);save()}
   present({type:'spawn',id:s.piece.id},s);
  }else if(!replay){
   for(const k of ['left','right','soft'])if(s.keys[k])pending.push('-'+k);
@@ -231,7 +240,16 @@ function complete(){
  const isBest=record(profile,s,inputs);save();
  if(s.status==='won'&&s.config.mode==='campaign'){
   mode='exit';phaseTime=0;sound.pause(true);gallery.beginExit(s);
- }else{mode='results';sound.pause(true);menu.show('results',{state:s,record:isBest})}
+ }else if(s.status==='lost'&&!settings.reduce&&s.config.circulation){
+  mode='shutdown';phaseTime=0;failureBest=isBest;effects.shutdown(field);
+  button(ribbon,'Skip shutdown',showFailure);
+  button(ribbon,'Retry',retry);
+ }else showResults(isBest);
+}
+let failureBest=false;
+function showFailure(){if(mode==='shutdown')showResults(failureBest)}
+function showResults(isBest){
+ mode='results';ribbon.replaceChildren();sound.pause(true);menu.show('results',{state:s,record:isBest});
 }
 function doorway(){
  mode='door';const {x,y,w,h}=gallery.threshold(),final=s.config.room===19;
@@ -262,8 +280,7 @@ function endFilm(){
 film.onended=endFilm;
 function exportReplay(){
  const data=replay??(s?.tick?tape(s,inputs):profile.lastReplay);if(!data)return warn('Play a match first.');
- const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
- link.download=`MonStacka-${data.config.mode}-${data.hash}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+ saveJSON(`MonStacka-${data.config.mode}-${data.hash}.json`,data);
 }
 async function importReplay(file){
  if(file.size>16*1024*1024)return warn('Replay file too large.');
@@ -300,6 +317,7 @@ function tick(){
  }else if(!replay&&s.tick-lastCheckpoint>=HZ*15)store();
 }
 function submit(action){
+ if(mode==='shutdown'){if(action==='retry')retry();else if(action==='pause')showFailure();return}
  if(mode==='lesson'){tutorial.input(action);return}
  if(mode!=='playing')return;
  if(action==='pause')return suspend();
@@ -322,7 +340,10 @@ function navigate(key){
  if(mode!=='playing'&&ok&&document.activeElement?.matches('#ribbon button,#targets .escape')){
   document.activeElement.click();return true;
  }
- if(mode==='hall'){
+ if(mode==='shutdown'){
+  if(key==='Enter'||key==='Escape')showFailure();
+  else return false;
+ }else if(mode==='hall'){
   if(key==='Escape')home();else if(ok)enterDoor(focus);
   else if(key.startsWith('Arrow'))focus=(focus+doors.length+(['ArrowLeft','ArrowUp'].includes(key)?-1:1))%doors.length;
  }else if(mode==='door'){if(ok)through();else if(key==='Escape')home()}
@@ -348,6 +369,9 @@ function frame(now){
    while(lag>=1){lag--;tutorial.tick()}
    renderRoom(false,state);
   }
+ }else if(mode==='shutdown'){
+  effects.failFrame(phaseTime,field);
+  if(phaseTime>=1.75)showFailure();
  }else if(mode==='brief')dock.paint(now);
  else if(mode==='hall')gallery.hallFrame(phaseTime,focus);
  else if(mode==='exit'&&gallery.exitFrame(phaseTime))doorway();
@@ -359,7 +383,7 @@ function frame(now){
 }
 let lessonPaused=false;
 async function boot(){
- [biology,circuit]=await Promise.all([createBiology(),loadCirculation(),chamber.load()]);await gallery.loadGallery(biology);
+ [biology,circuit,effects]=await Promise.all([createBiology(),loadCirculation(),chamberEffects(ctx),chamber.load()]);await gallery.loadGallery(biology);
  controller=input({settings,menu,unlock,submit,navigate,accept:play,
   lessonAction:()=>mode==='lesson'?(tutorial.paused?'pause':tutorial.expected):null,retry,
   back:()=>{if(menu.page==='brief'||menu.page==='results')home();else menu.back()},suspend,fullscreen});

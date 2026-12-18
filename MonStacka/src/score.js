@@ -48,6 +48,9 @@ export function createScore(ctx,dest,opts={}){
  let step=0,next=0,beat=0,row=0,lastTick=-1,lastUpdate=0,live=0;
  let nextRow=0,lastRow=-Infinity;
  let F,H,pressure=1;
+ // Shared organism (null when unavailable): drives distortion, phase layers, danger pulse and one-shot cues.
+ let O=null,busFx=null,crv=null,cueQ=null,driveAt=0;
+ const pv={on:false,phase:1,chain:0,relief:0};
  const status={floor:-1,bpm:0,friendly:0,hostile:0,bass:0,heart:0,turn:0,splash:0,break:false};
  // Schedule ahead for audio, but only show a stroke when it reaches the speakers.
  const strokes=Array.from({length:32},()=>({}));
@@ -195,7 +198,8 @@ export function createScore(ctx,dest,opts={}){
   const bar=i/STEP|0,sb=i%STEP,c=chordAt(bar),K=song.key,B=bassRoot();
   // Trade metal ticks for a paired, muffled heartbeat on the descent.
   const flesh=clamp((floor-1)/3,0,1);
-  if(!deck&&sb%song.hat===0)tick(t,(sb%4===0?.027:.017)*(1-.8*flesh),sb%4!==0);
+  const tf=O?Math.max(flesh,O.damage*.6):flesh;
+  if(!deck&&sb%song.hat===0)tick(t,(sb%4===0?.027:.017)*(1-.8*tf),sb%4!==0);
   if(song.kick.includes(sb))kick(t,deck ? .055 : .21-.16*flesh);
   if(!deck&&song.snare.includes(sb)){
    snare(t+.012,.105-.055*flesh);
@@ -217,7 +221,8 @@ export function createScore(ctx,dest,opts={}){
    osc({wave:song.duty,f0:f*2,t,dur:sd*1.4,v:.06,lp:[song.lp,210],q:1.6});
   }
   // Short hollow answers in the gaps between the four-bar lead phrases.
-  if(bar%2&&(sb===3||sb===7||sb===10||sb===15)){
+  const busy=O&&O.danger>.7; // under heavy danger the decorative layers step aside
+  if(!busy&&bar%2&&(sb===3||sb===7||sb===10||sb===15)){
    const f=hz(K+c.tones[sb===7?2:sb===10?1:0]+(bar%4===1?12:0));
    osc({f0:f*.81,f1:f,glide:.025,t,dur:sd*1.65,v:.095,type:'triangle',lp:[f*3,f]});
    if(sb===7||sb===15)bloop(f*.68,t+sd*.48,.042,sb===7,.084);
@@ -229,7 +234,7 @@ export function createScore(ctx,dest,opts={}){
   if(floor===1&&bar%2&&sb%4===2)chip(K+c.tones[(sb>>2)%3],t,sd*1.6,.07,.125);
   if(floor===2&&sb%4===1)chip(K+c.tones[(sb>>2)%3]+12,t,sd*.95,.052,.5);
   // arpeggio sparkle on later floors
-  if(song.arp&&sb%2===1&&bar%4!==0&&bar%4!==2)bell(K+12+c.tones[(sb>>1)%3],t,sd*2,.045);
+  if(!busy&&song.arp&&sb%2===1&&bar%4!==0&&bar%4!==2)bell(K+12+c.tones[(sb>>1)%3],t,sd*2,.045);
   // pulses of slime between bars
   if(sb===14)bloop(hz(K+c.tones[2]-12),t,.03,bar%2===0);
  }
@@ -313,6 +318,29 @@ export function createScore(ctx,dest,opts={}){
   }
  ];
 
+ function organic(i,t,sd,sb,bar){
+  const c=chordAt(bar),R=bassRoot()+c.r;
+  if(O.phase>=2&&sb%8===0)osc({f0:hz(R-12),t,dur:sd*8,v:.04*(O.phase-1),atk:sd*2});
+  if(O.phase>=3&&sb%8===0)osc({type:'sawtooth',f0:hz(R+1),t,dur:sd*8,v:.02,atk:sd*3,lp:[500,200],q:2});
+  if(O.danger>.25&&sb%4===0)osc({type:'square',f0:hz(R+6),f1:hz(R+5.5),t,dur:sd*2,v:.028*O.danger,lp:[700,200]});
+  if(O.danger>.6&&sb%2===1)tick(t,.03*O.danger,true);
+  if(O.danger>.85&&sb%8===4)for(const d of [12,18])osc({type:'sawtooth',f0:hz(R+d),t,dur:sd*2,v:.028,lp:[1400,300],q:3});
+  if(O.relief>.4&&O.danger<.5&&sb%8===6)bell(song.key+c.tones[2]+12,t,sd*3,.035*O.relief);
+ }
+ function playCue(c,t,sd,bar){
+  const K=song.key;
+  if(c.k==='phase'){
+   bell(K+7+12*(c.v-2),t,sd*4,.07);
+   noise({f0:300,f1:4000,t,dur:sd*8,v:.04*soft(),q:2});
+   if(c.v>=3)osc({type:'sawtooth',f0:hz(bassRoot()+6),f1:hz(bassRoot()),t,dur:sd*6,v:.07,lp:[1500,150],q:4});
+  }else if(c.k==='chain'){
+   bell(toneAt(bar,c.v-1,12+12*(((c.v-1)/3)|0)),t,sd*2,.07);
+  }else{
+   [0,4,7,12].forEach((n,j)=>bell(K+n+12,t+j*sd*.7,sd*3,.055));
+   noise({type:'bandpass',f0:1800,f1:300,t,dur:sd*5,v:.025*soft(),q:1.5});
+  }
+ }
+
  const upTo=(i,n)=>Math.ceil(i/n)*n;
  // is part p sounding at absolute step i
  const on=(p,i)=>i>=p.from&&(p.until<0||i<p.until);
@@ -338,7 +366,13 @@ export function createScore(ctx,dest,opts={}){
   hit.beat=!hit.break&&(song.kick.includes(sb)||(floor>=2&&sb%8===0));
   hit.splash=!hit.break&&song.snare.includes(sb);
   if(hit.break)breakSteps--;
-  else base(i,t,sd,hit);
+  else{
+   base(i,t,sd,hit);
+   if(O){
+    organic(i,t,sd,sb,bar);
+    if(cueQ&&sb%2===0){playCue(cueQ,t,sd,bar);cueQ=null}
+   }
+  }
   for(let id=0;id<7;id++){
    const f=F[id],h=H[id];
    if(on(f,i)){hit.friendly|=1<<id;if(i===f.from)sting(0,t,sd);FRIEND[id](i,t,sd,sb,bar)}
@@ -370,11 +404,32 @@ export function createScore(ctx,dest,opts={}){
 
  function newBus(){
   bus=ctx.createGain();bus.gain.setValueAtTime(0,now());bus.gain.linearRampToValueAtTime(1.55,now()+.35);bus.connect(dest);
+  // parallel clipped send: escalating distortion without touching the dry mix
+  if(!crv){crv=new Float32Array(512);for(let i=0;i<512;i++)crv[i]=Math.tanh((i/255.5-1)*7)}
+  const hp=ctx.createBiquadFilter(),sh=ctx.createWaveShaper(),dg=ctx.createGain();
+  hp.type='highpass';hp.frequency.value=400;sh.curve=crv;dg.gain.value=0;driveAt=0;
+  bus.connect(hp);hp.connect(sh);sh.connect(dg);dg.connect(dest);
+  busFx=[hp,sh,dg];busFx.dg=dg;
  }
- function drop(b,fade){
+ function drop(b,fade,fx){
   if(!b)return;
   const n=now();b.gain.cancelScheduledValues(n);b.gain.setTargetAtTime(0,n,fade/4);
-  setTimeout(()=>{try{b.disconnect()}catch{}},fade*1000+120);
+  setTimeout(()=>{try{b.disconnect();if(fx)for(const x of fx)x.disconnect()}catch{}},fade*1000+120);
+ }
+ // Loss: stop scheduling, let the notes already queued and the record sag in pitch and fade out.
+ function wind(){
+  if(!running)return;
+  const n=now(),b=bus,fx=busFx;
+  if(deck){
+   const p=deck.src.playbackRate,r=deck.rate||1;
+   p.cancelScheduledValues(n);p.setValueAtTime(r,n);p.exponentialRampToValueAtTime(Math.max(.3,r*.55),n+1.4);
+   deck.src.stop(n+1.6);deck=null;status.track=null;
+  }
+  running=false;clearInterval(timer);timer=0;breakSteps=0;cueQ=null;
+  b.gain.cancelScheduledValues(n);b.gain.setValueAtTime(b.gain.value,n);b.gain.setTargetAtTime(0,n,.5);
+  if(fx)fx.dg.gain.setTargetAtTime(0,n,.2);
+  bus=null;busFx=null;
+  setTimeout(()=>{try{b.disconnect();if(fx)for(const x of fx)x.disconnect()}catch{}},2800);
  }
  function begin(){
   if(running)return;
@@ -392,10 +447,10 @@ export function createScore(ctx,dest,opts={}){
    deck.src.stop(now()+.09);
    deck=null;status.track=null;
   }
-  running=false;clearInterval(timer);timer=0;breakSteps=0;drop(bus,.08);bus=null;
+  running=false;clearInterval(timer);timer=0;breakSteps=0;drop(bus,.08,busFx);bus=null;busFx=null;
  }
  function restart(nextFloor){
-  hold();fresh();step=0;lastTick=-1;
+  hold();fresh();step=0;lastTick=-1;pv.on=false;cueQ=null;
   position=0;
   floor=nextFloor;song=SONGS[clamp(nextFloor,0,SONGS.length-1)];
  }
@@ -411,13 +466,22 @@ export function createScore(ctx,dest,opts={}){
   else if(!want&&p.want){p.want=false;p.until=Math.max(p.from+1,upTo(step,2))}
  }
 
- function update(s,r,fb,accents,cleared=0){
+ function update(s,r,fb,accents,cleared=0,org=null){
   const n=performance.now();
-  if(!s||s.status!=='playing'){hold();lastUpdate=n;return null}
+  if(!s||s.status!=='playing'){if(s&&s.status==='lost')wind();else hold();lastUpdate=n;return null}
   const rm=s.config?.mode==='campaign'?missions[s.config.room]:null;
   const fl=clamp(rm?+rm.id[0]-1:fb|0,0,SONGS.length-1);
   if(s!==session||s.tick<lastTick||fl!==floor){session=s;restart(fl)}
   lastTick=s.tick;lastUpdate=n;
+  O=org;
+  if(O){
+   if(pv.on){
+    if(O.phase>pv.phase)cueQ={k:'phase',v:O.phase};
+    else if(O.chain>pv.chain)cueQ={k:'chain',v:O.chain};
+    else if(O.phase<pv.phase||(O.relief>.55&&pv.relief<=.55))cueQ={k:'relief'};
+   }
+   pv.on=true;pv.phase=O.phase;pv.chain=O.chain;pv.relief=O.relief;
+  }else pv.on=false;
   const speed=clamp(r||1,.25,4),fall=gravity(s),interval=fall/speed;
   const t=now(),latency=ctx.outputLatency||0;
   const deadline=t+Math.max(0,fall-s.fall)/speed-latency;
@@ -462,8 +526,12 @@ export function createScore(ctx,dest,opts={}){
   if(cleared>=2)breakSteps=Math.min(4,cleared);
   if(!queued||nextRow<=t+LOOK)pump();
   follow();
+  if(busFx){
+   const d=O?clamp(.55*O.damage+.4*O.danger-.5*O.relief,0,.6)*.45:0;
+   if(Math.abs(d-driveAt)>.01){driveAt=d;busFx.dg.gain.setTargetAtTime(d,t,.3)}
+  }
   return status;
  }
  function stop(){hold();session=null}
- return {update,hold,stop};
+ return {update,hold,wind,stop};
 }

@@ -15,11 +15,13 @@ const int=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
 const validConfig=c=>c&&modes.includes(c.mode)&&int(c.room,0,missions.length-1)&&int(c.size,0,sizes.length-1)&&int(c.seed,0,4294967295)&&typeof c.assists==='boolean'&&['off','show','redo'].includes(c.feedback)&&int(c.das,40,300)&&int(c.arr,0,80)&&int(c.lock,100,600);
 function validRules(c){
   if(!validConfig(c)||c.lab!==undefined||c.quiet!==undefined)return false;
+  if(c.revision!==undefined&&!(c.revision===3&&c.circulation===true))return false;
   if(c.circulation===undefined)return true;
   return c.circulation===true&&c.mode==='campaign'&&c.size===3&&c.assists&&int(c.unlocked,0,127);
 }
+const tapeVersion=c=>c.revision??(c.circulation?2:1);
 export function validReplay(data){
-  if(!data||!validRules(data.config)||data.version!==(data.config.circulation?2:1)||!int(data.ticks,0,120*86400)||!Array.isArray(data.inputs)||!/^[a-f0-9]{8}$/.test(data.hash))return false;
+  if(!data||!validRules(data.config)||data.version!==tapeVersion(data.config)||!int(data.ticks,0,120*86400)||!Array.isArray(data.inputs)||!/^[a-f0-9]{8}$/.test(data.hash))return false;
   let last=0;
   for(const row of data.inputs){
     if(!Array.isArray(row)||!int(row[0],last+1,data.ticks)||row.length<2||row.length>65)return false;
@@ -28,7 +30,7 @@ export function validReplay(data){
   }
   return true;
 }
-export function tape(s,inputs){return {version:s.config.circulation?2:1,config:s.config,ticks:s.tick,inputs,hash:digest(s)}}
+export function tape(s,inputs){return {version:tapeVersion(s.config),config:s.config,ticks:s.tick,inputs,hash:digest(s)}}
 export function fresh(){return {version:1,settings:structuredClone(defaults),progress:{completed:[],best:{},finished:false},runs:{},records:[],stats:{plays:0,drops:0,lines:0,wins:0,bestCombo:0},lastReplay:null}}
 function parse(raw){
   if(!raw)return null;

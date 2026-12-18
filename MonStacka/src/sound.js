@@ -20,6 +20,7 @@ const SCENES={ // music gain, music lowpass, ambience gain
 };
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const vol=v=>{v=clamp((+v||0)/100,0,1);return v*v};
+const STATES=['dormant','observing','agitated','defensive','wounded','critical','dying'];
 
 export function createSound(initial={}){
   let cfg={master:80,music:70,effects:80,voices:80,ambient:60,reduce:false,...initial};
@@ -32,6 +33,10 @@ export function createSound(initial={}){
   let scene='home',floor=0,paused=false,stopped=false;
   let music=null,musicOffset=0;
   let amb=null,score=null,scoreOn=false;
+  // Shared organism (see normOrg), biological layer and failure state. `ox` is reused in place.
+  let bioDuck,bioBus,distHP,distSend,bio=null,bioLast=-1,heartAt=0,heartN=0,po=null,failed=false,orgOn=false,lpAt=0,lastSend=-1;
+  const ox={si:0,pressure:0,damage:0,relief:0,clear:0,chain:0,lines:0,phase:1,beat:0,danger:0,k:1};
+  const im=()=>clamp(+cfg.impactScale||1,.5,1.5);
   // Instant effects can arrive before the first audio frame. Keep them until
   // the transport takes the next frame, independent of one-shot sound effects.
   let accents=0,cleared=0;
@@ -52,10 +57,17 @@ export function createSound(initial={}){
     musicLP=ctx.createBiquadFilter();musicLP.type='lowpass';musicLP.frequency.value=18000;
     musicBus=ctx.createGain();musicDuck=ctx.createGain();musicBus.connect(musicLP);musicLP.connect(musicDuck);musicDuck.connect(master);
     // Effects get their own fast compressor so rapid stacking glues together instead of piling up.
+    // Escalating distortion: a parallel clipped send of the effects and alert buses (never the recorded voices).
+    distHP=ctx.createBiquadFilter();distHP.type='highpass';distHP.frequency.value=320;
+    const sh=ctx.createWaveShaper(),cv=new Float32Array(512);
+    for(let i=0;i<512;i++)cv[i]=Math.tanh((i/255.5-1)*6);
+    sh.curve=cv;distSend=ctx.createGain();distSend.gain.value=0;
+    distHP.connect(sh);sh.connect(distSend);distSend.connect(master);
     const fxComp=ctx.createDynamicsCompressor();
     fxComp.threshold.value=-24;fxComp.knee.value=10;fxComp.ratio.value=6;fxComp.attack.value=.003;fxComp.release.value=.14;
-    fxBus=ctx.createGain();fxBus.connect(fxComp);fxComp.connect(master);
-    alertBus=ctx.createGain();alertBus.connect(master);
+    fxBus=ctx.createGain();fxBus.connect(fxComp);fxComp.connect(master);fxComp.connect(distHP);
+    alertBus=ctx.createGain();alertBus.connect(master);alertBus.connect(distHP);
+    bioDuck=ctx.createGain();bioBus=ctx.createGain();bioDuck.connect(bioBus);bioBus.connect(master);
     const vComp=ctx.createDynamicsCompressor();
     vComp.threshold.value=-22;vComp.knee.value=8;vComp.ratio.value=8;vComp.attack.value=.004;vComp.release.value=.18;
     voiceBus=ctx.createGain();analyser=ctx.createAnalyser();analyser.fftSize=512;anaBuf=new Float32Array(512);
@@ -73,15 +85,29 @@ export function createSound(initial={}){
   function applyMix(imm){
     if(!ctx)return;
     const s=SCENES[scene]||SCENES.home,at=t(),tc=imm?.001:.15;
-    const duck=paused?.3:1,film=scene==='film'||stopped?0:1;
+    const duck=paused?.3:1,film=scene==='film'||stopped?0:1,fl=failed;
     if(!film){master.gain.cancelScheduledValues(at);master.gain.setValueAtTime(0,at)}
     else master.gain.setTargetAtTime(vol(cfg.master),at,tc);
-    musicBus.gain.setTargetAtTime(vol(cfg.music)*.7*(s?s.m:0)*duck,at,tc*2);
-    musicLP.frequency.setTargetAtTime(paused?700:(s?s.lp:18000),at,.25);
+    musicBus.gain.setTargetAtTime(vol(cfg.music)*.7*(s?s.m:0)*duck*(fl?.35:1),at,fl?.7:tc*2);
+    musicLP.frequency.setTargetAtTime(paused?700:fl?300:Math.min(20000,(s?s.lp:18000)*lpOrg()),at,fl?.8:.25);
+    bioBus.gain.setTargetAtTime(scene==='room'&&!paused&&!fl?vol(cfg.ambient)*.9:0,at,.2);
     fxBus.gain.setTargetAtTime(vol(cfg.effects)*(cfg.reduce?.7:1)*.8,at,tc);
     alertBus.gain.setTargetAtTime(vol(cfg.effects)*(cfg.reduce?.7:1),at,tc);
     voiceBus.gain.setTargetAtTime(vol(cfg.voices)*.85,at,tc);
-    ambBus.gain.setTargetAtTime(vol(cfg.ambient)*.5*(s?s.a:0)*(paused?.3:1),at,tc*2);
+    ambBus.gain.setTargetAtTime(vol(cfg.ambient)*.5*(s?s.a:0)*(paused?.3:1)*(fl?.4:1),at,fl?.7:tc*2);
+  }
+  // A wounded organism muffles the music a little; relief opens it back up.
+  const lpOrg=()=>orgOn&&scene==='room'&&!failed?clamp(1-.45*ox.damage+.2*ox.relief,.5,1.15):1;
+  // Copy the caller's organism into the shared scratch object, scaled by the lab reaction setting (0 off, 1, 2 strong).
+  function normOrg(o){
+    const r=cfg.reactions==null?1:+cfg.reactions,mx=o&&o.mix!=null?+o.mix:cfg.organism&&cfg.organism.mix!=null?+cfg.organism.mix:1;
+    const k=(r<=0?0:r>=2?1.45:1)*clamp(mx,0,1);
+    if(!o||!k){orgOn=false;return false}
+    const c=v=>clamp(+v||0,0,1),sc=v=>clamp((+v||0)*k,0,1),si=STATES.indexOf(o.state);
+    ox.si=si<0?0:si;ox.pressure=sc(o.pressure);ox.damage=sc(o.damage);ox.relief=sc(o.relief);
+    ox.clear=c(o.clear);ox.chain=Math.max(0,o.chain|0);ox.lines=Math.max(0,o.lines|0);
+    ox.phase=clamp(o.phase|0||1,1,3);ox.beat=c(o.beat);ox.danger=sc(o.danger);ox.k=k;
+    return orgOn=true;
   }
 
   async function load(){
@@ -146,11 +172,86 @@ export function createSound(initial={}){
   // Brief dip of the music under foreground hits so they stay readable without pumping.
   function dip(depth,hold){
     if(!ctx||!musicDuck)return;
-    const p=musicDuck.gain,n=t();
-    if(p.cancelAndHoldAtTime)p.cancelAndHoldAtTime(n);else p.cancelScheduledValues(n);
-    p.setTargetAtTime(depth,n,.02);p.setTargetAtTime(1,n+hold,.3);
+    const n=t();
+    // Mix priority: the foreground cue takes music first, the biological layer a step behind it.
+    for(const [p,d] of [[musicDuck.gain,depth],[bioDuck.gain,Math.min(1,depth+.2)]]){
+      if(p.cancelAndHoldAtTime)p.cancelAndHoldAtTime(n);else p.cancelScheduledValues(n);
+      p.setTargetAtTime(d,n,.02);p.setTargetAtTime(1,n+hold,.3);
+    }
   }
-  function endScore(off){if(score)score.hold();if(off)duck(false)}
+  function endScore(off){if(score)score.hold();if(off)duck(false);bioLevel(0);po=null}
+
+  // ---------- biological layer ----------
+  // Wet murmur, heartbeat and the odd gurgle. Level and rate follow the organism; silent when it is dormant.
+  function bioLevel(v){
+    if(!bio||Math.abs(v-bioLast)<.001)return;
+    bioLast=v;bio.g.gain.setTargetAtTime(v,t(),.4);
+  }
+  function bioStart(){
+    if(bio||!noiseBuf)return;
+    const s=ctx.createBufferSource(),f=ctx.createBiquadFilter(),g=ctx.createGain(),l=ctx.createOscillator(),lg=ctx.createGain();
+    s.buffer=noiseBuf;s.loop=true;f.type='bandpass';f.frequency.value=260;f.Q.value=2.2;g.gain.value=0;
+    l.frequency.value=.21;lg.gain.value=110;l.connect(lg);lg.connect(f.frequency);
+    s.connect(f);f.connect(g);g.connect(bioDuck);s.start(0,Math.random()*1.5);l.start();
+    bio={s,l,g,f};bioLast=0;
+  }
+  const thump=(when,v)=>{
+    tone('sine',78,46,.13,v,when,bioDuck);
+    tone('sine',96,52,.1,v*.7,when+.17,bioDuck);
+  };
+  const cue=fn=>{outBus=alertBus;try{fn()}finally{outBus=null}};
+  function orgTick(){
+    if(!ctx)return;
+    const o=orgOn&&!failed?ox:null;
+    if(!o){bioLevel(0);po=null;if(distSend&&lastSend){lastSend=0;distSend.gain.setTargetAtTime(0,t(),.3)}return}
+    bioStart();
+    const n=t(),si=o.si,flesh=clamp((floor-1)/3,0,1);
+    bioLevel(si<1?0:.006+.022*o.pressure+.02*o.damage);
+    if(bio&&gate('bioF',300))bio.f.frequency.setTargetAtTime(300-120*o.damage,n,.5);
+    if(si>=2||o.danger>.5){
+      const iv=clamp(1.3-.15*si-.4*o.danger,.38,1.3);
+      if(heartAt<n-.4)heartAt=n+.05;
+      if(n>=heartAt-.1){
+        heartN++;
+        // dying: the heart stumbles and drops beats; the descent floors already carry their own heartbeat
+        if(!(si>=6&&heartN%4===0))thump(Math.max(0,heartAt-n),(.035+.02*si/6+.03*o.danger)*(1-.7*flesh));
+        heartAt+=iv*(si>=4?1+.16*Math.sin(heartN*2.3):1)*(si>=6?1.25:1);
+      }
+    }
+    if(si>=3&&gate('gurgle',1400)&&Math.random()<.5){
+      const f=170+Math.random()*130;
+      tone('sine',f,f*2,.08,.014,0,bioDuck);noise('bandpass',f*3,f,.1,.01,.02,4);
+    }
+    if(po){
+      if(o.phase>po.phase){ // phase transition: riser, sub boom, music dips
+        cue(()=>{noise('bandpass',200,3200,.9,.045*o.phase,0,2);tone('sine',55*(1+(o.phase-2)*.2),32,.9,.1+.04*o.phase)});
+        dip(.55,.8);
+      }else if(o.phase<po.phase||(o.relief>.55&&po.relief<=.55)){ // recovery: exhale and a soft rising chime
+        cue(()=>{noise('bandpass',1800,300,.55,.035,0,1.5);tone('sine',523,784,.3,.05,.05);tone('sine',784,1047,.35,.035,.2)});
+      }
+      if(o.danger>=.6&&po.danger<.6){cue(()=>{tone('sine',58,40,.5,.12);tone('triangle',116,80,.3,.04,.02)});dip(.7,.4)}
+      if(si>=5&&po.si<5)cue(()=>{noise('lowpass',700,90,.8,.05);tone('sine',70,36,.8,.1)});
+    }else po={};
+    po.phase=o.phase;po.relief=o.relief;po.danger=o.danger;po.si=si;
+    // Distortion grows with damage and danger and eases off with relief.
+    const d=clamp(.55*o.damage+.4*o.danger-.5*o.relief,0,.6)*.5;
+    if(Math.abs(d-lastSend)>.01){lastSend=d;distSend.gain.setTargetAtTime(d,n,.25)}
+    if(gate('lpOrg',250))musicLP.frequency.setTargetAtTime(Math.min(20000,(SCENES.room.lp)*lpOrg()),n,.4);
+  }
+  // Failure: the heart slows and stops, the music closes down and falls away, nothing loud.
+  function shutdown(){
+    if(failed||!ctx)return;
+    failed=true;
+    if(score)score.wind();
+    cue(()=>{
+      tone('sine',78,40,.2,.1,.05);tone('sine',96,44,.16,.07,.22);
+      tone('sine',70,34,.26,.07,.85);
+      tone('sine',130,34,1.5,.1,.05);noise('lowpass',900,90,1.2,.045,.05,.6);
+    });
+    bioLevel(0);po=null;lastSend=0;
+    if(distSend)distSend.gain.setTargetAtTime(0,t(),.3);
+    applyMix();
+  }
 
   // ---------- ambience ----------
   function syncAmbience(){
@@ -192,10 +293,10 @@ export function createSound(initial={}){
   }
 
   // ---------- generated SFX ----------
-  function tone(type,f0,f1,dur,v,when=0,dest){
+  function tone(type,f0,f1,dur,v,when=0,dest,det=0){
     if(nowActive>(outBus?20:14))return;
     const at=t()+when,o=ctx.createOscillator(),g=ctx.createGain();
-    o.type=type;o.frequency.setValueAtTime(f0,at);
+    o.type=type;o.frequency.setValueAtTime(f0,at);if(det)o.detune.value=det;
     if(f1&&f1!==f0)o.frequency.exponentialRampToValueAtTime(f1,at+dur);
     g.gain.setValueAtTime(.0001,at);g.gain.exponentialRampToValueAtTime(Math.max(.0002,v),at+Math.min(.008,dur*.3));
     g.gain.exponentialRampToValueAtTime(.0001,at+dur);
@@ -217,7 +318,33 @@ export function createSound(initial={}){
   const NOTES=[0,4,7,12,16,19,24];
   const hz=(base,semi)=>base*Math.pow(2,semi/12);
 
-  const URGENT=new Set(['warning','attack','lose','win','charge','relief','released','assist']);
+  const URGENT=new Set(['warning','attack','lose','win','charge','relief','released','assist','clear']);
+  // Each ability has its own musical signature (alert pings, sedate settle, logic steps, gulps, echoes, stitching, stomp).
+  function assistSig(id){
+    const b=330;
+    switch(id){
+      case 0:[0,7,12,19].forEach((s,i)=>tone('square',hz(b,s),0,.07,.03,i*.05));break;
+      case 1:tone('sine',620,220,.48,.14);tone('triangle',390,165,.6,.07,.08);break;
+      case 2:[5,9,7,12,10,14].forEach((s,i)=>tone('square',hz(b,s),0,.045,.03,i*.04));break;
+      case 3:tone('sine',160,320,.11,.11);tone('sine',120,260,.11,.09,.12);noise('bandpass',500,1200,.14,.03,.02,5);break;
+      case 4:for(let i=0;i<3;i++)tone('sine',hz(b,12),hz(b,12),.14,.08/(1+i*1.6),i*.16);break;
+      case 5:for(let i=0;i<5;i++)tone('square',i%2?1800:2300,0,.014,.03,i*.045);tone('sine',hz(b,0),hz(b,12),.28,.05,.02);break;
+      case 6:tone('sine',150,45,.15,.2);noise('highpass',3200,1000,.09,.07);tone('square',hz(b,-12),hz(b,-24),.12,.04,.03);break;
+      default:tone('sine',880,1100,.09,.04);
+    }
+  }
+  // Hostile attack colours added to the shared hit: rush, spit, prediction, hunger, vision, claim, pressure.
+  function attackSig(id,m){
+    switch(id){
+      case 0:[0,-2,-4].forEach((s,i)=>tone('sawtooth',hz(300,s),0,.05,.04*m,i*.04));break;
+      case 1:noise('bandpass',1600,260,.14,.06*m,0,7);break;
+      case 2:tone('triangle',hz(300,0),0,.09,.05*m);tone('triangle',hz(300,6),0,.09,.05*m,.09);break;
+      case 3:tone('sawtooth',hz(160,12),hz(160,-12),.18,.06*m);break;
+      case 4:for(const c of [-30,0,35])tone('sine',520,500,.3,.03*m,0,undefined,c);break;
+      case 5:[0,1,0,-1].forEach((s,i)=>tone('sawtooth',hz(110,s),0,.07,.04*m,i*.06));break;
+      case 6:tone('square',hz(90,0),hz(90,-12),.12,.05*m);break;
+    }
+  }
   function sfx(e){
     const urgent=URGENT.has(e.type);
     outBus=urgent?alertBus:null;
@@ -248,20 +375,37 @@ export function createSound(initial={}){
       case 'drop':
         if(!gate('drop',90))return;last.dropAt=performance.now();
         {const k=dens>=4?.6:1;
-        tone('sine',150,45,.16,.2*k);noise('lowpass',1800,200,.12,.12*k);
+        tone('sine',150,45,.16,.2*k*im());noise('lowpass',1800,200,.12,.12*k*im());
         if(k===1)tone('square',700,300,.025,.025);}
         break;
       case 'lock':
         if(performance.now()-(last.dropAt||0)<120||!gate('lock',90)||dens>=5)return;
-        tone('square',170,110,.06,.045);noise('bandpass',900,500,.04,.025);break;
+        tone('square',170,110,.06,.045*im());noise('bandpass',900,500,.04,.025*im());break;
       case 'spawn':
         if(!gate('spawn',120)||nowActive>5||dens>=4)return;
         tone('sine',hz(300,id*2),hz(300,id*2)*1.4,.07,.025);break;
       case 'clear':{
-        const n=clamp(e.count|0||1,1,4),b=262*Math.pow(2,(id%7)/12);
-        for(let i=0;i<n;i++)tone('triangle',hz(b,NOTES[i]),0,.2+.04*i,.1,i*.055);
-        tone('sine',hz(b,-12),0,.3,.12);
-        if(n>=4){tone('sawtooth',hz(b,24),0,.35,.04,.2);noise('highpass',3000,9000,.4,.05,.1)}
+        // 1 bell, 2 rising pair, 3 arpeggio with a swelling sub, 4 full fanfare with boom. Chains climb a tone per link;
+        // a wounded organism sours the chord, relief brightens it.
+        const n=clamp(e.count|0||1,1,4),o=orgOn?ox:null,b=262*Math.pow(2,(id%7)/12);
+        const ch=clamp(e.chain!=null?e.chain|0:(o?o.chain:0),0,8),lift=Math.min(ch,5)*2;
+        const bad=o?clamp(o.damage-o.relief*.6,0,1):0,det=bad*35,f=m=>hz(b,m+lift);
+        if(n===1){
+          tone('triangle',f(7),0,.3,.1,0,undefined,det);tone('sine',f(19),0,.18,.03,.04);tone('sine',f(-12),0,.16,.08);
+        }else if(n===2){
+          [0,7,12].forEach((m,i)=>tone('triangle',f(m),0,.22,.1,i*.07,undefined,det));
+          tone('sine',f(-12),0,.26,.1);noise('bandpass',1400,500,.08,.04,.02,2);
+        }else if(n===3){
+          [0,4,7,12].forEach((m,i)=>tone('triangle',f(m),0,.24,.1,i*.06,undefined,det));
+          tone('sine',f(-12),f(-5),.5,.13);noise('highpass',2000,7000,.35,.04,0);dip(.6,.5);
+        }else{
+          [0,4,7,12,16,19].forEach((m,i)=>tone('triangle',f(m),0,.28,.1,i*.05,undefined,det));
+          tone('sawtooth',f(24),0,.4,.04,.28,undefined,det);tone('sine',90,30,.6,.22);
+          noise('highpass',3000,9000,.5,.06,.08);tone('sine',f(31),0,.4,.04,.36);dip(.45,.9);
+        }
+        for(let i=0;i<Math.min(ch,4)&&ch>=2;i++)tone('sine',f(24+i*4),0,.12,.04,.25+i*.05);
+        if(o&&o.relief>.5)noise('bandpass',1600,300,.5,.03,.1,1.5);
+        if(bad>.3)tone('sawtooth',f(-24),f(-26),.3,.04*bad);
         break;}
        case 'charge':tone('triangle',300+120*e.count,455+120*e.count,.12,.12);break;
        case 'relief':noise('bandpass',1500,220,.3,.075);tone('sine',230,440,.18,.09);break;
@@ -269,12 +413,13 @@ export function createSound(initial={}){
        case 'stored':case 'preserved':tone('sine',440,330,.2,.1);break;
       case 'assist':
         if(!gate('assist',150))return;
-        if(e.id===1){tone('sine',620,220,.48,.14);tone('triangle',390,165,.6,.07,.08)}
-        else tone('sine',880,1100,.09,.04);
+        assistSig(e.id);
         break;
-      case 'attack':
+      case 'attack':{
         if(!gate('attack',160))return;
-        noise('bandpass',300,3000,.25,.1);tone('sawtooth',120+id*8,50,.3,.09);tone('sine',70,40,.35,.16);dip(.7,.3);break;
+        const m=im(),dg=orgOn?1+.3*ox.danger:1;
+        noise('bandpass',300,3000,.25,.1*m);tone('sawtooth',120+id*8,50,.3,.09*m*dg);tone('sine',70,40,.35,.16*m);
+        attackSig(e.id,m);dip(.7/m>1?.9:.7/m,.3);break;}
       case 'warning':{
         if(!gate('warn',500))return;
         dip(.75,.5);
@@ -283,15 +428,16 @@ export function createSound(initial={}){
           tone('triangle',72,145,.45,.18);
           break;
         }
-        const f=hz(330,id*1.5),rd=cfg.reduce;
+        const hi=orgOn?ox.danger:0,f=hz(330,id*1.5)*(1+.1*hi),rd=cfg.reduce;
         tone('triangle',f,f,.11,.1);tone('triangle',f*1.5,f*1.5,.11,.1,.14);
         if(!rd){tone('triangle',f,f,.11,.08,.32);tone('triangle',f*1.5,f*1.5,.14,.08,.46);noise('bandpass',f,f*2,.4,.025,0,3)}
+        if(!rd&&hi>.6)tone('triangle',f*1.5,f*1.5,.14,.07,.6);
         break;}
       case 'win':
         [0,4,7,12,16,19,24].forEach((s,i)=>tone('triangle',hz(392,s),0,.35,.1,i*.09));
         tone('sine',hz(196,0),0,1,.12);break;
-      case 'lose':
-        tone('sawtooth',200,40,.9,.12);tone('sine',120,30,1,.2);noise('lowpass',1500,100,.8,.12);break;
+      case 'lose': // restrained power-down; the heart-stop tail is in shutdown()
+        tone('sine',120,30,1.1,.14);tone('sawtooth',170,45,.9,.04,.05);noise('lowpass',1100,100,.8,.05);break;
       case 'training':
         if(!gate('train',200))return;
         tone('sine',660,0,.06,.05);tone('sine',880,0,.08,.05,.07);break;
@@ -327,7 +473,7 @@ export function createSound(initial={}){
     const now=kind==='neutral'&&impact?Math.max(t(),impact.t0+.22):t();
     const src=ctx.createBufferSource(),g=ctx.createGain();
     src.buffer=b;src.connect(g);g.connect(voiceBus);
-    const base=b._n*env.gain*(kind==='impact'?.65:.55)*crowd;
+    const base=b._n*env.gain*(kind==='impact'?.65*im():.55)*crowd;
     const dur=kind==='neutral'?Math.min(b.duration,env.cap):Math.min(b.duration,.7);
     const atk=kind==='neutral'?env.atk:.004,rel=kind==='neutral'?env.rel:Math.min(.08,dur*.4);
     g.gain.setValueAtTime(0,now);g.gain.linearRampToValueAtTime(base,now+atk);
@@ -340,8 +486,10 @@ export function createSound(initial={}){
     return true;
   }
 
-  function event(e,playEffect=true){
+  function event(e,playEffect=true,organism){
     if(!e||paused)return;
+    if(organism!==undefined)normOrg(organism);
+    if(e.type==='lose'&&orgOn&&ctx&&scene==='room'&&!stopped)shutdown();
     if(scene==='room'){
       if((e.type==='assist'||e.type==='released')&&[3,5,6].includes(e.id))accents|=1<<e.id;
       if(e.type==='attack'&&e.id===3)accents|=128;
@@ -385,6 +533,7 @@ export function createSound(initial={}){
       const wasFilm=scene==='film'||scene==='end';
       scene=name;floor=fl|0;
       accents=cleared=0;
+      if(failed){failed=false;if(ctx)applyMix()}
       if(name!=='room'||!same){
         stopVoice(.03);recent.length=0;
         lastNeutralAt=lastImpactAt=-Infinity;
@@ -401,10 +550,13 @@ export function createSound(initial={}){
       applyMix();
     },
     event,
-    score(s,rate=1){
+    score(s,rate=1,organism){
       if(!ctx||stopped||paused||scene!=='room'||ctx.state!=='running'){endScore();return null}
+      normOrg(organism);
+      if(failed&&s&&s.status==='playing'){failed=false;applyMix()}
+      orgTick();
       if(!score)score=createScore(ctx,musicBus,{reduce:()=>cfg.reduce,records});
-      const r=score.update(s,rate,floor,accents,cleared);
+      const r=failed?null:score.update(s,rate,floor,accents,cleared,orgOn?ox:null);
       accents=cleared=0;
       if(r)duck(true);
       return r;
@@ -432,7 +584,7 @@ export function createSound(initial={}){
     stop(){
       stopped=true;
       if(!ctx)return;
-      stopVoice(.03);if(score)score.stop();
+      stopVoice(.03);if(score)score.stop();bio=null;
       try{master.gain.setTargetAtTime(0,t(),.03)}catch{}
       const c=ctx;setTimeout(()=>{if(amb)amb.stop();amb=null;c.close().catch(()=>{})},150);
       music=null;

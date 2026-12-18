@@ -11,6 +11,8 @@ import {createDock} from './docking.js';
 import {createLabAudio} from './lab-audio.js';
 import {signal as chamberSignal,ambience} from './chamber.js';
 import {loadCirculation} from './circulation.js';
+import {chamberEffects} from './chamber-effects.js';
+import {feelTools} from './feel.js';
 import {populate, forceNext, prime, triggerAssist, triggerEnemy} from './lab-sim.js';
 
 const $=id=>document.getElementById(id);
@@ -31,7 +33,7 @@ const help=[
 ];
 const threats=['Boost enemy difficulty and pressure.','Cancel charge and block assists. Clear a line to recover.','Cut the marked piece’s line value.','Eat a monster at the top of the stack.','Dim the pile temporarily.','Stitch a monster next to the source. Clear another line to free it.','Raise the floor. Clear a line or wait 6 seconds to release it.'];
 const guide={pressure:'Watch the warning on the right. When the floor rises, press Space to clear the gap and release the row.',sedate:'Press Space to land Lysergicada. Watch the charge discharge and the next monster slow down for 8 seconds.',normal:'Pick a test to replay it from the same starting position. Tests replace the current pile.'};
-let bio,controller,circuit,s,scene='room',index=0,playing=false,unlocked=false,muted=false;
+let bio,controller,circuit,effects,s,scene='room',index=0,playing=false,unlocked=false,muted=false;
 let age=0,last=0,lag=0,dirty=true,field,doors,focus=0,signalTimer,patch={};
 const keys=[],lights=new Map();
 const down=k=>lights.get(k)>s.tick;
@@ -95,19 +97,21 @@ function setup(i=index,example='normal'){
  const finale=enabled&&i===19&&example==='normal';
  const spec=missions[i]={...catalog[i],...(finale?{gravity:.32,lock:.3,preview:2,enemies:[6,5,3]}:{}),...patch};
  options.circuit=enabled?circuit:null;
- circuit.reset();
+ circuit.reset();effects.reset();
  $('circuitTools').hidden=!enabled;
  $('policy').disabled=enabled;
  $('limit').disabled=enabled;
  $('hold').disabled=enabled;
  if(enabled){spec.time=0;spec.hold=true;$('policy').value='preserve';select('preset','')}
  else if(!Object.keys(patch).length)select('preset','original');
+ help[2]=enabled?'Preview two more pieces and turn freely for 8 seconds.':'See two extra previews for 8 seconds.';
+ help[4]=enabled?'Restore vision and highlight the landing for 8 seconds.':'Highlight the landing for 8 seconds.';
  help[6]=enabled?'Release one pressure row and block the next hit.':'Remove up to 6 waste cells.';
  if(example==='pressure')spec.enemies=[6];
  if(example==='sedate'||example==='training'){spec.enemies=[];spec.hold=true;spec.mute=false}
  switchScene('room');destinations();
  const lab={threshold:Number($('threshold').value),policy:enabled?'preserve':$('policy').value,circulation:enabled,finale};
- s=create({mode:'campaign',room:i,size:Number($('size').value),assists:true,seed:17,lab});
+ s=create({mode:'campaign',room:i,size:Number($('size').value),assists:true,seed:17,lab,das:options.das,arr:options.arr,revision:enabled?3:undefined});
  for(const [id,key] of Object.entries(tuning))$(id).value=spec[key];
  $('hold').checked=spec.hold;
  $('charge').replaceChildren();for(let n=0;n<=lab.threshold;n++)$('charge').add(new Option(n===lab.threshold?`${n} · Trigger`:`${n} / ${lab.threshold}`,n));
@@ -140,8 +144,9 @@ function example(which){
 }
 function events(batch){
  for(const e of batch){
+  effects.event(e,s,field);
   gallery.event(e,s);
-  chamberSignal(e,s,cues,equipmentAudio,sound,options.circuit);
+  chamberSignal(e,s,cues,equipmentAudio,sound,options.circuit,effects.view);
   if(e.type==='hold'){
    const incoming=batch[batch.indexOf(e)+1];
    note(`${names[e.id]} stored · ${names[incoming.id]} ${e.retrieved?'retrieved':'from queue'}`,'friend');
@@ -157,7 +162,7 @@ function events(batch){
    case 'released':note(`${ABILITIES[e.id]} released · ${e.count} affected`,'friend');break;
    case 'assist':note(`${names[e.id]} · ${ABILITIES[e.id]} · ${e.id===active(s)?help[e.id]:e.text}`,'friend');break;
    case 'attack':note(`${names[e.id]} · ${gallery.attacks[e.id]} · ${e.text==='rush pressure'?'extra pressure row':threats[e.id]}`,'enemy');break;
-   case 'relief':note(`${e.id===6?'Pressure released':'Assists available again'} · ${e.text==='clear'?'line clear':e.text}`,'friend');break;
+    case 'relief':note(`${e.id===6?'Pressure released':e.id===4?'Vision protected':'Assists available again'} · ${e.text==='clear'?'line clear':e.text}`,'friend');break;
    case 'warning':note(e.text==='strike'?`${gallery.attacks[e.id]} incoming`:e.text==='pressure'?'Guard Pressure · floor rises in 2s':e.text,'enemy');break;
    case 'lose':case 'win':note(e.text);break;
   }
@@ -211,16 +216,21 @@ function draw(){
  dock.finish();
  if(scene==='room'){
   options.readout=cues.readout(s);
+  const life=options.organism=effects.sample(s);
+  life.mix=Number($('adaptive').value);
+  if(!$('feel').hidden)$('vitals').textContent=`${life.state} · pressure ${Math.round(life.pressure*100)}% · chain ${life.chain}`;
   if(playing){
-   const score=sound.score(s,Number($('rate').value));
+   const score=sound.score(s,Number($('rate').value),life);
+   life.beat=options.reduce?0:score?.heart??0;
    const audible=muted||!options.music?null:score;
    musicReadout(audible);
    if(!options.reduce)options.readout.rhythm=audible;
-   ambience(s,options.readout,equipmentAudio);
+   ambience(s,options.readout,equipmentAudio,life);
   }
   gallery.matchFrame(s,options,down,sound.voice,!playing);
   cues.draw(ctx,s,field,options.reduce,options.dither);
   gallery.foreground(s,options);
+  effects.draw(s,field,options);
   options.circuit?.feedback(ctx,s,field,options.reduce);
   update();
  }else if(scene==='hall')gallery.hallFrame(age,focus);
@@ -358,6 +368,7 @@ function wire(){
  for(const tab of tabs)tab.onclick=()=>{
   for(const t of tabs){$(t.dataset.tab).hidden=tab!==t;t.setAttribute('aria-pressed',String(t===tab))}
   document.querySelector('.scroll').scrollTop=0;
+  dirty=true;
  };
  $('lesson').onclick=()=>{location.href=`./?lesson=${$('monster').value}`};
  $('holdDemo').onclick=()=>{
@@ -382,6 +393,16 @@ function wire(){
   events(changes);
  }
  for(const b of $('setups').children)b.onclick=()=>pile(b.value);
+ feelTools(options,{
+  pause:()=>run(false),
+  change(){s.config.das=options.das;s.config.arr=options.arr;sound.set({reactions:options.reactions,impactScale:options.impactScale});dirty=true},
+  clear(n){
+   setup(index,'training');pile('gap');
+   s.cells=s.cells.filter(a=>a.y>=s.rows-n);
+   $('guide').textContent=`Space to clear ${n} · watch the valves and listen for the release.`;
+   note(`Press Space · ${n} line${n===1?'':'s'} ready`);draw();
+  }
+ });
  $('waste').onclick=()=>pile('waste');
  $('contrast').checked=options.contrast;
  $('reduce').checked=options.reduce;$('dither').value=options.dither;$('amount').textContent=options.dither+'%';
@@ -415,7 +436,7 @@ function wire(){
 }
 async function boot(){
  document.querySelector('main').inert=true;document.querySelector('header').inert=true;
- [bio,circuit]=await Promise.all([createBiology(),loadCirculation(),cues.load()]);await gallery.loadGallery(bio);wire();setup();
+ [bio,circuit,effects]=await Promise.all([createBiology(),loadCirculation(),chamberEffects(ctx),cues.load()]);await gallery.loadGallery(bio);wire();setup();
  $('boot').hidden=true;document.querySelector('main').inert=false;document.querySelector('header').inert=false;
  requestAnimationFrame(frame);
 }

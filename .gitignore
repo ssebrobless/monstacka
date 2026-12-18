@@ -7,6 +7,7 @@ enhanced/src/assets/debug-*.png
 # MonStacka desktop dependencies and generated builds
 /MonStacka/node_modules/
 /MonStacka/dist/
+/MonStacka/dist-windows/
 /MonStacka/MonStacka.exe
 /MonStacka/*.log
 

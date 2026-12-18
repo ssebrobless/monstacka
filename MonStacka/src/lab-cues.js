@@ -21,6 +21,9 @@ function threat(s,id,age,scheduled){
   case 5:live=s.claims.length>0;span=10;if(s.claims.length<claimMax(s))seconds=s.claimAt-s.time;break;
   case 6:live=s.guard.length>0;span=guardInterval(s);seconds=span-s.guardElapsed;break;
  }
+ if(s.config.revision===3&&active(s)===id&&(id===2||id===4)&&!live){
+  return {id,score:0,imminent:false,urgent:false,live:false,status:'SAFE',steps,amount:0,label:`${id+1} ${tags[id]}`,travel:0};
+ }
  if(finale(s)){
   const imminent=s.incoming===id;
   const score=imminent?30:age<1?20:live?10:0;
@@ -46,7 +49,7 @@ function assistPanel(s,shot,dose,denied,swapped,ended){
  const panel={goal,assist,heldName,ready,active:a>=0,firing,travel:firing?age/.8:-1,
   intake:!locked&&!blocked&&!firing&&t-dose<.55?(t-dose)/.55:-1,
   amount:firing?clamp(1-(age-.24)/.64):blocked?1:(s.charge-clamp(1-(t-dose-.18)/.32))/goal,
-  leftTitle:s.fromHold?'Retrieved':'Held assist',left:held==null?['SWAP BACK','THEN LAND','TO CHARGE']:[ABILITIES[held],...benefits[held]],
+  leftTitle:s.fromHold?'Retrieved':'Held assist',left:held==null?['STORE ONE','THEN SWAP','IT BACK']:[ABILITIES[held],...benefits[held]],
   focus:s.fromHold?upper(s.piece.id):held==null?'NO ASSIST':ABILITIES[held],
   charge:`${s.charge} / ${goal} DOSES`,instruction:s.fromHold?(ready?'DROP TO FIRE':'DROP +1'):s.swapped?'LAND FIRST':s.hold===null?'C · STORE':'C · RETRIEVE',
   denied:t<denied,swapPulse:t-swapped<.72};
@@ -137,6 +140,7 @@ export function createCues(){
   else if(owner===0&&s.guard.length)action=['RUSH ROW','CLEAR A LINE'];
   else if(owner===1&&!focus.live)action=['USE ASSIST','BEFORE SPIT'];
   else if(owner===4&&focus.live)action=['FOLLOW THE','OUTLINES'];
+  if(focus?.status==='SAFE')action=owner===2?['TURNS FREE','NO NEW MARK']:['VISION','PROTECTED'];
   let mask=0;
   waves.length=0;
   for(const slot of slots)if(slot?.live)mask|=1<<slot.id;
@@ -177,6 +181,9 @@ export function createCues(){
    const hold=controls.hold.replace(/^(Key|Digit|Arrow)/,'').toUpperCase();
    ui.instruction=ui.instruction.replace(/^C ·/,hold+' ·');
    if(ui.left[2]==='C · SWAP BACK')ui.left[2]=hold+' · SWAP BACK';
+  }
+  if(ui.assist!=null&&ui.assist!==s.hold){
+   ui.heldName=`${ui.firing?'FIRED':s.prepared>=0?'BANK':'NOW'}: ${upper(ui.assist)}`;
   }
   ui.ink=tint[ui.assist]??'#a6f6df';
   ui.threatInk=tint[owner]??'#b2cbc9';

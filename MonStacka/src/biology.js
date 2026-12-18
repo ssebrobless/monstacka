@@ -1,5 +1,6 @@
 import { parts } from './content.js';
-import { jointLayer, prepareJoints, emoteFrame } from './rig-joints.js';
+import { jointLayer, prepareJoints, emoteFrame, awareFrame } from './rig-joints.js';
+import { hash, clamp, reactionTuning, readOrganism, distressOf, gazeVector, qHalf, recoilBands, bandDistance, recoilPower, planFragment } from './fragments.js';
 
 const bayer = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
 const assetRoot = `${import.meta.env.BASE_URL}rigs/`;
@@ -100,6 +101,10 @@ export async function createBiology() {
   let emote = null, spawned = null;
   const skinReady=new Uint8Array(rigs.length);
   let layout = null, snapshot = [], samples = new Map(), seams = new Map(), eyeSets = new Map(), eyeTints = new Map();
+  // Environmental awareness. Reaction frames are cached by quantized state in a
+  // small pool of rig-sized canvases, so same-state monsters share one paint.
+  let frameNo = 0, clears = [], reliefAt = -9, born = new Map(), activeMode = 0, activeImpact = 1;
+  const gazes = new Map(), groupSets = new Map(), occs = new Map(), pool = new Map(), POOL = 24;
   const pileCanvas=document.createElement('canvas'), pileContext=pileCanvas.getContext('2d');
 
   function ink(settings) {
@@ -111,12 +116,12 @@ export async function createBiology() {
     rigs.forEach((rig,id)=>{
       rig.ink=rig.images.map((im,i)=>printed(im,amount/100,i===0,relief,rig.parts[i],parts[id][0]));
     });
-    samples.clear();seams.clear();eyeSets.clear();eyeTints.clear();
+    samples.clear();seams.clear();eyeSets.clear();eyeTints.clear();groupSets.clear();pool.clear();
     if (layout) for (const join of layout.joins) { join.image=null;join.eye=undefined; }
   }
 
   // layer: 0 bare skin, 1 animated features, 2 both.
-  function paintRig(c, id, t, settings, level=0, layer=2, emo=null) {
+  function paintRig(c, id, t, settings, level=0, layer=2, emo=null, mods=null) {
     const rig = rigs[id];
     const reduced = !!settings?.reduce;
     const time = reduced ? 0 : t/2.6 + id*.11;
@@ -128,13 +133,20 @@ export async function createBiology() {
     };
     for (let i=0; i<rig.parts.length; i++) {
       if (layer===0 ? i!==0 : layer===1 && i===0) continue;
+      const m=mods?.slots[i];
+      if (m) {
+        if (!m.sx || !m.sy) continue;
+        c.save();c.translate(m.ax+m.dx,m.ay+m.dy);c.scale(m.sx,m.sy);c.translate(-m.ax,-m.ay);
+      }
       jointLayer(c, rig.parts[i], rig.ink[i], phase, time, reduced ? 0 : null, emo);
+      if (m) c.restore();
     }
+    if (mods && layer!==0) for (const r of mods.regrow) drawGrown(c,id,r,mods.ease,emo,time,reduced);
   }
 
   // Animate the painted joints at 30 Hz. Board transforms, eyes responding
   // to a new voice, and impacts can still change between those samples.
-  function paintFrame(c,id,clock,settings,voice,layer=2,emo=null) {
+  function paintFrame(c,id,clock,settings,voice,layer=2,emo=null,variant=null) {
     const frame=frames[id];
     if(layer!==1){
       if(!skinReady[id]){
@@ -160,6 +172,24 @@ export async function createBiology() {
       }
       drawFeatures(c,frame.emo,settings,emo);
       return;
+    }
+    if(variant){
+      const vs=settings.reduce ? -2 : Math.floor(clock*variant.hz)*2+Number(speaking);
+      const v=pool.get(variant.key) || claim(variant.key,rigs[id]);
+      if(v){
+        v.used=frameNo;
+        if(v.stamp!==vs){
+          const fc=v.canvas.getContext('2d');
+          fc.clearRect(0,0,v.canvas.width,v.canvas.height);
+          const t=clock+id*1.61;
+          const e=variant.r ? awareFrame(id,t,variant.r) : null;
+          const mods=variant.plan ? modsFor(id,variant.plan,variant.ease) : null;
+          paintRig(fc,id,t,settings,speaking?voice.level:0,1,e,mods);
+          v.stamp=vs;
+        }
+        drawFeatures(c,v.canvas,settings,null);
+        return;
+      }
     }
     if(stamps[id]!==stamp){
       const fc=frame.feat.getContext('2d');
@@ -231,8 +261,167 @@ export async function createBiology() {
       }
       fragments.push(fragment);
     }
+    // Identity and metrics for reactions. A fragment keeps its birth time while
+    // its cells are unchanged, so the wound and regrowth animate once.
+    const first=!layout, now=phaseAge(s), nextBorn=new Map(), live=new Set();
+    for (const f of fragments) {
+      f.sig=`${f.owner}:${f.mask}`;
+      f.born=born.get(f.sig) ?? (first ? -Infinity : now);
+      nextBorn.set(f.sig,f.born);live.add(`${f.id}:${f.sig}`);
+      let sx=0,sy=0,y0=Infinity,y1=-Infinity;
+      for (const n of f.cells) { sx+=n.x+.5;sy+=n.y+.5;if (n.y<y0) y0=n.y;if (n.y>y1) y1=n.y; }
+      f.cx=sx/f.cells.length;f.cy=sy/f.cells.length;f.y0=y0;f.y1=y1;f.joined=0;
+    }
+    born=nextBorn;
+    for (const key of gazes.keys()) if (!live.has(key)) gazes.delete(key);
+    for (const j of joins) { j.a.group.joined++;j.b.group.joined++; }
+    for (const f of fragments) f.surround=Math.min(1,f.joined/(f.cells.length*1.3+1));
     layout={cols:s.cols,groups:fragments,nodes,joins,impact:null};
     return layout;
+  }
+
+  // Every feature of a rig, grouped by name (tongue slices form one tongue).
+  // Sprites for regrowing are cut from the dithered art on first use.
+  function featuresOf(id) {
+    let set=groupSets.get(id);
+    if (set) return set;
+    const rig=rigs[id], by=new Map();
+    rig.parts.forEach((p,i) => {
+      if (!i) return;
+      const raw=p.keys[0], name=raw.startsWith('Tongue') ? 'Tongue' : raw;
+      let g=by.get(name);
+      if (!g) by.set(name,g={name,kind:name==='Tongue'||name.endsWith('ear')||/nose/i.test(name)?'long':
+        /eye/i.test(name)?'eye':/jaw|^Mouth|^Teeth|Sewn mouth/.test(name)?'mouth':'other',
+        indices:[],x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity,back:null});
+      const im=rig.images[i];
+      g.indices.push(i);
+      g.x0=Math.min(g.x0,p.x);g.y0=Math.min(g.y0,p.y);g.x1=Math.max(g.x1,p.x+im.width);g.y1=Math.max(g.y1,p.y+im.height);
+    });
+    set={groups:[...by.values()],byName:by};
+    groupSets.set(id,set);return set;
+  }
+  function spriteOf(id,g) {
+    if (g.back) return g;
+    const rig=rigs[id], w=g.x1-g.x0, h=g.y1-g.y0;
+    const layer=list => {
+      if (!list.length) return null;
+      const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+      const c=canvas.getContext('2d');
+      for (const i of list) c.drawImage(rig.ink[i],rig.parts[i].x-g.x0,rig.parts[i].y-g.y0);
+      return canvas;
+    };
+    const eyeLayer=i => g.kind==='eye' && /^(Gaze|Reflections)$/.test(rig.parts[i].keys[1]);
+    g.w=w;g.h=h;g.shift=Math.min(5,w*.14);
+    g.back=layer(g.indices.filter(i => !eyeLayer(i)))||layer(g.indices);
+    g.gaze=layer(g.indices.filter(eyeLayer));
+    return g;
+  }
+  // Coarse map of a rig: 0 empty, 1 bare skin, 2 any feature. Regrown features
+  // only land on bare skin so they never overprint the original face.
+  function occOf(id) {
+    let o=occs.get(id);
+    if (o) return o;
+    const rig=rigs[id], G=8, w=Math.ceil(rig.size[0]/G), h=Math.ceil(rig.size[1]/G);
+    const make=() => { const cv=document.createElement('canvas');cv.width=w;cv.height=h;
+      const c=cv.getContext('2d',{willReadFrequently:true});c.imageSmoothingQuality='high';return c; };
+    const skin=make(), face=make();
+    rig.parts.forEach((p,i) => { const im=rig.images[i];(i?face:skin).drawImage(im,p.x/G,p.y/G,im.width/G,im.height/G); });
+    const a=skin.getImageData(0,0,w,h).data, b=face.getImageData(0,0,w,h).data, data=new Uint8Array(w*h);
+    for (let k=0;k<w*h;k++) data[k]=b[k*4+3]>10?2:a[k*4+3]>240?1:0;
+    o={g:G,w,h,data};occs.set(id,o);return o;
+  }
+  function planOf(g,tuning) {
+    if (g.plan!==undefined && g.planMode===tuning.mode) return g.plan;
+    const base=parts[g.id][0];
+    g.planMode=tuning.mode;
+    return g.plan=planFragment({cells:base.cells,w:base.w,h:base.h,size:rigs[g.id].size,mask:g.mask,
+      groups:featuresOf(g.id).groups,occ:occOf(g.id),seed:g.owner*31+g.id,tuning});
+  }
+  function modsFor(id,plan,ease) {
+    const set=featuresOf(id), slots=new Array(rigs[id].parts.length).fill(null);
+    for (const r of plan.retract) {
+      const sy=1+(r.sy-1)*ease, sx=1+(r.sx-1)*ease;
+      for (const i of set.byName.get(r.name).indices) slots[i]={ax:r.ax,ay:r.ay,sx,sy,dx:(r.dx??0)*ease,dy:(r.dy??0)*ease};
+    }
+    return {slots,regrow:plan.regrow,ease};
+  }
+  function drawGrown(c,id,r,ease,emo,time,reduced) {
+    const g=spriteOf(id,featuresOf(id).byName.get(r.name));
+    c.save();
+    c.globalAlpha*=ease;
+    c.translate(r.x+g.w*r.k/2,r.y+g.h*r.k/2);
+    const k=r.k*(.35+.65*ease);
+    c.scale(k,k);c.translate(-g.w/2,-g.h/2);
+    c.drawImage(g.back,0,0);
+    if (g.gaze) c.drawImage(g.gaze,((emo?.gx||0)*.9+(reduced?0:Math.sin(time*1.3+r.x)*.4))*g.shift,0);
+    c.restore();
+  }
+  function claim(key,rig) {
+    let v;
+    if (pool.size<POOL) v={canvas:document.createElement('canvas')};
+    else {
+      let oldest=null;
+      for (const [k,e] of pool) if (e.used!==frameNo && (!oldest || e.used<oldest.e.used)) oldest={k,e};
+      if (!oldest) return null;
+      pool.delete(oldest.k);v=oldest.e;
+    }
+    if (v.canvas.width!==rig.size[0]) v.canvas.width=rig.size[0];
+    if (v.canvas.height!==rig.size[1]) v.canvas.height=rig.size[1];
+    v.stamp=null;v.used=frameNo;pool.set(key,v);return v;
+  }
+
+  // Decide, for each settled fragment, how it reacts this frame: a quantized
+  // reaction (gaze, brace, flinch, distress, relief) plus its regrowth plan.
+  function prepare(graph,s,settings,now) {
+    const tuning=reactionTuning(settings), reduced=!!settings.reduce;
+    activeMode=tuning.mode;activeImpact=tuning.impact;
+    if (!tuning.mode) { for (const g of graph.groups) { g.variant=null;g.recoil=null; } return; }
+    const org=readOrganism(settings.organism,s), aware=org.state!=='dormant'&&!reduced;
+    clears=clears.filter(c => now>=c.at && now-c.at<1.2);
+    const p=s.status!=='won'&&s.piece&&parts[s.piece.id] ? s.piece : null;
+    let pcells=null,px=0,py=0;
+    if (p) { const sh=parts[p.id][p.rot];pcells=sh.cells.map(([a,b]) => [p.x+a,p.y+b]);px=p.x+sh.w/2;py=p.y+sh.h/2; }
+    const sinceRelief=now-reliefAt;
+    const relax=Math.max(org.relief,org.clear*.8,sinceRelief>=0&&sinceRelief<2?.9*Math.exp(-sinceRelief*1.6):0);
+    for (const g of graph.groups) {
+      const cut=g.mask!==15;
+      const plan=cut ? planOf(g,tuning) : null;
+      const ease=plan&&!reduced ? Math.round(smooth((now-g.born-.15)/.9)*6)/6 : 1;
+      let r=null;
+      g.recoil=null;
+      if (aware) {
+        const key=`${g.id}:${g.sig}`;
+        let tx=0,ty=0,d=Infinity;
+        if (pcells) {
+          [tx,ty]=gazeVector(px-g.cx,py-g.cy,g.rot,tuning.reach);
+          for (const n of g.cells) for (const [a,b] of pcells) { const m=Math.abs(n.x-a)+Math.abs(n.y-b);if (m<d) d=m; }
+        }
+        let st=gazes.get(key);
+        if (!st) gazes.set(key,st={x:tx,y:ty,at:now});
+        const k=1-Math.exp(-Math.min(.25,Math.max(0,now-st.at))*9);
+        st.x+=(tx-st.x)*k;st.y+=(ty-st.y)*k;st.at=now;
+        let power=0,age=-1;
+        if (impact && Number.isFinite(g.distance)) {
+          const a=now-impact.at-g.distance*.045, pw=g.distance===0 ? 1 : .8-.22*(g.distance-1);
+          if (pw>0 && a>=0 && a<.46) { power=pw*tuning.impact*tuning.gain;age=a; }
+        }
+        for (const c of clears) {
+          const dd=bandDistance(g.y0,g.y1,c.bands), pw=recoilPower(c.count,dd,tuning.impact,tuning.gain,cut&&now-g.born<.6);
+          const a=now-c.at-dd*.06;
+          if (pw>0 && a>=0 && a<.46 && pw*(1-a/.46)>power*(1-Math.max(0,age)/.46)) { power=pw;age=a;g.recoil={age:a,power:pw}; }
+        }
+        const dist=distressOf(org,g.surround)*(.88+.24*org.beat)*(1-.6*relax);
+        const incoming=Number.isFinite(d) ? smooth(1-(d-1)/(3*tuning.gain)) : 0;
+        const q={gx:qHalf(st.x),gy:qHalf(st.y),
+          brace:Math.round(clamp(Math.max(incoming*.9,.3*dist))*4),
+          hit:age>=0 ? Math.round(age*30) : -1,hp:Math.max(1,Math.round(clamp(power,0,1.6)*4)),
+          distress:Math.round(clamp(dist)*3),relax:Math.round(clamp(relax)*3)};
+        if (q.gx||q.gy||q.brace||q.hit>=0||q.distress||q.relax) r=q;
+      }
+      if (!r && !plan) { g.variant=null;continue; }
+      const key=`${g.id}|${plan?`${g.sig}|${ease}`:''}|${r?`${r.gx},${r.gy},${r.brace},${r.hit},${r.hp},${r.distress},${r.relax}`:''}`;
+      g.variant={key,r,plan,ease,hz:r&&r.hit>=0 ? 30 : 12};
+    }
   }
 
   // The source pixels are the real layered rig, registered in rotated cell
@@ -348,11 +537,6 @@ export async function createBiology() {
     return join.image=seam.canvas;
   }
 
-  function hash(...v) {
-    let h=2166136261;
-    for (const n of v) { h^=(n+0x9e3779b9)|0;h=Math.imul(h,16777619);h^=h>>>15; }
-    return h>>>0;
-  }
   // Real ocular layers (backing, socket, gaze, reflections) from each rig.
   function eyesOf(id) {
     let set=eyeSets.get(id);
@@ -456,7 +640,7 @@ export async function createBiology() {
 
   // mode 0 paints a whole piece, 1 only its skin, 2 its tears and features
   // (so joins can be laid between the two).
-  function body(c, id, rot, ox, oy, cells, mask, x, y, u, clock, settings, voice, s, isActive, distance=Infinity, mode=0) {
+  function body(c, id, rot, ox, oy, cells, mask, x, y, u, clock, settings, voice, s, isActive, distance=Infinity, mode=0, group=null) {
     const base=parts[id][0], shape=parts[id][rot], rig=rigs[id];
     const reduced=!!settings?.reduce;
     const t=clock + id*1.61 + ox*.13 + oy*.07;
@@ -464,17 +648,19 @@ export async function createBiology() {
     let emo=null;
     if(settings.circuit&&!reduced&&mode!==1){
       if(isActive&&emote?.id===id)emo=emoteFrame(id,now-emote.at,emote.brace);
-      else if(distance===0&&mask===15&&impact)emo=emoteFrame(id,now-impact.at,0,true);
+      else if(!activeMode&&distance===0&&mask===15&&impact)emo=emoteFrame(id,now-impact.at,0,true);
     }
     let squash = reduced ? 0 : .012*Math.sin(t*2.4);
     if (!reduced && impact && Number.isFinite(distance)) {
       const age=now-impact.at-distance*.045;
-      if (age>=0 && age<.65) squash+=.16*Math.exp(-distance*.25-age*6.6)*Math.sin(age*23);
+      if (age>=0 && age<.65) squash+=.16*activeImpact*Math.exp(-distance*.25-age*6.6)*Math.sin(age*23);
     }
+    if (!reduced && group?.recoil) squash+=.05*group.recoil.power*Math.exp(-group.recoil.age*7)*Math.sin(group.recoil.age*21);
     if (!reduced && isActive && movement && now-movement.at<.25) squash-=.035*Math.exp(-(now-movement.at)*8);
     c.save();
     c.beginPath();
     const grow=mode===1 ? .6 : .15;
+    const fresh=group&&activeMode&&!reduced ? clamp(1-(now-group.born-.1)/3) : 0;
     for (const cell of cells) c.rect(x+cell.x*u-(mode===1?.3:0),y+cell.y*u-(mode===1?.3:0),u+grow,u+grow);
     c.clip();
     c.translate(x+(ox+shape.w/2)*u,y+(oy+shape.h/2)*u);
@@ -528,11 +714,18 @@ export async function createBiology() {
             c.fillStyle='#d9998fbb';c.fillRect(sx-Math.max(1,u*.02),-u*.2,Math.max(1,u*.02),u*.27);
           }
           c.fillStyle='#c98f86aa';c.fillRect(-u/2,u*.045,u,Math.max(1,u*.03));
+          if (fresh>0) {
+            // A new wound glistens and beads, then settles into its seal.
+            const gl=.5+.5*Math.sin(clock*7+a*3+b);
+            c.fillStyle=`rgba(255,150,135,${.5*fresh*(.6+.4*gl)})`;c.fillRect(-u/2,-u*.2,u,Math.max(1,u*.03));
+            c.fillStyle=`rgba(255,215,200,${.7*fresh})`;
+            for(let k=0;k<3;k++)c.fillRect(-u*.32+k*u*.29+Math.sin(a+k*2+b)*u*.03,-u*.17,Math.max(1,u*.04),Math.max(1,u*.05));
+          } else if (activeMode) { c.fillStyle='#6b2432aa';c.fillRect(-u/2,-u*.215,u,Math.max(1,u*.022)); }
           c.restore();
         }
       }
     }
-    if (mode!==1) { rigScale();paintFrame(c,id,clock,settings,voice,1,emo);c.restore(); }
+    if (mode!==1) { rigScale();paintFrame(c,id,clock,settings,voice,1,emo,emo?null:group?.variant);c.restore(); }
     c.restore();
   }
 
@@ -540,15 +733,17 @@ export async function createBiology() {
 
   function draw(c,s,x,y,u,clock,settings={},voice=null) {
     ink(settings);
+    frameNo++;
     const graph=connectivity(s);
     propagate(graph);
+    prepare(graph,s,settings,phaseAge(s));
     for (let row=0; row<(s.guard?.length||0); row++) for (let col=0;col<s.cols;col++) tile(c,0,x+col*u,y+(s.rows-1-row)*u,u);
     for (const cell of s.repairs || []) tile(c,cell.waste?3:2,x+cell.x*u,y+cell.y*u,u);
     const width=Math.ceil(s.cols*u),height=Math.ceil(s.rows*u);
     if (pileCanvas.width!==width) pileCanvas.width=width;
     if (pileCanvas.height!==height) pileCanvas.height=height;
     pileContext.clearRect(0,0,width,height);
-    for (const g of graph.groups) body(pileContext,g.id,g.rot,g.ox,g.oy,g.cells,g.mask,0,0,u,clock,settings,voice,s,false,g.distance,1);
+    for (const g of graph.groups) body(pileContext,g.id,g.rot,g.ox,g.oy,g.cells,g.mask,0,0,u,clock,settings,voice,s,false,g.distance,1,g);
     // Every joining edge shares one deformation, and only touches its two cells.
     const pulse=settings.reduce ? 0 : .5+.5*Math.sin(clock*3.2);
     for (const join of graph.joins) {
@@ -587,7 +782,7 @@ export async function createBiology() {
       pileContext.restore();
     }
     // Even a moving eyelid or tongue crossing a new eye keeps its original pixels.
-    for (const g of graph.groups) body(pileContext,g.id,g.rot,g.ox,g.oy,g.cells,g.mask,0,0,u,clock,settings,voice,s,false,g.distance,2);
+    for (const g of graph.groups) body(pileContext,g.id,g.rot,g.ox,g.oy,g.cells,g.mask,0,0,u,clock,settings,voice,s,false,g.distance,2,g);
     c.save();
     if (s.vision > phaseAge(s)) c.globalAlpha *= settings.reduce ? .35 : .39+.13*Math.cos((s.vision-phaseAge(s))*3);
     c.drawImage(pileCanvas,x,y);c.restore();
@@ -619,10 +814,17 @@ export async function createBiology() {
     const now=phaseAge(s);
     if (e.type==='lock') {
       impact={at:now,owner:s.nextOwner-1,x:e.x,y:e.y};
-    } else if (e.type==='spawn') spawned={id:e.id,at:now};
+    }     else if (e.type==='clear' && e.rows?.length) {
+      clears.push({at:now,count:e.count||e.rows.length,bands:recoilBands(e.rows)});
+      if (clears.length>6) clears.shift();
+    } else if (e.type==='relief' || e.type==='released') reliefAt=now;
+    else if (e.type==='spawn') spawned={id:e.id,at:now};
     else if (e.type==='move' || e.type==='rotate') movement={at:now};
   }
-  function reset() { impact=null; movement=null; falling=null; emote=null; spawned=null; layout=null; snapshot=[]; }
+  function reset() {
+    impact=null; movement=null; falling=null; emote=null; spawned=null; layout=null; snapshot=[];
+    clears=[]; reliefAt=-9; born=new Map(); gazes.clear();
+  }
   function portrait(c,id,cx,cy,maxW,maxH,clock,settings={}) {
     if (!rigs[id]) return;
     ink(settings);

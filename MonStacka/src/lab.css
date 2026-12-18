@@ -1,4 +1,9 @@
 :root{color-scheme:dark;--mint:#a4e7ce;--metal:#324748;--dim:#a6b8b6;--red:#ffb293;--panel:#10191b;--mono:Consolas,monospace}
+#feel textarea,#reviewTrial{width:100%;padding:8px;margin-bottom:8px;font:inherit;color:inherit;background:#071011;border:1px solid var(--metal)}
+#trialReport{white-space:pre-wrap;overflow-wrap:anywhere}
+#specimen{display:block;width:min(100%,44vh);margin:8px auto;cursor:crosshair}
+#surgery #remaining{margin:4px 0;text-align:center}
+#vitals{font:14px var(--mono);color:var(--mint)}
 body{height:100dvh;background:#080e10;color:#f2f0df;font:14px/1.4 'Segoe UI',sans-serif;display:flex;flex-direction:column}
 button,select,input{color:inherit;font:inherit;border:1px solid var(--metal);border-radius:6px;padding:7px 10px;background:#182426;min-width:0}
 button,select{cursor:pointer}button{font-weight:600}button:hover,select:hover{background:#243537;border-color:#658481}button:disabled,select:disabled{opacity:.43;cursor:default}button:focus-visible,select:focus-visible{outline:2px solid #ffcb85;outline-offset:1px}
