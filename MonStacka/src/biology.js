@@ -1,5 +1,5 @@
 import { parts } from './content.js';
-import { jointLayer, prepareJoints } from './rig-joints.js';
+import { jointLayer, prepareJoints, emoteFrame } from './rig-joints.js';
 
 const bayer = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
 const assetRoot = `${import.meta.env.BASE_URL}rigs/`;
@@ -14,7 +14,7 @@ async function image(url) {
 
 // Print the ordered dither into each actual painted layer, keeping it attached
 // to the art during joints and rotations rather than to the screen.
-function printed(im, amount, skin) {
+function printed(im, amount, skin, relief, part, shape) {
   if (!amount && !skin) return im;
   const canvas = document.createElement('canvas');
   canvas.width = im.width; canvas.height = im.height;
@@ -22,7 +22,13 @@ function printed(im, amount, skin) {
   c.drawImage(im, 0, 0);
   const pixels = c.getImageData(0, 0, im.width, im.height);
   const fade=skin ? .16*amount : 0;
-  const p = pixels.data, W=im.width, H=im.height, R=5;
+  // Model the stitched pads in the original rig's coordinates. Split parts
+  // (especially tongue slices) must not each acquire an artificial bevel.
+  const broad=skin||/Socket|Backing|Mouth|Lip and gum|Bridge/.test(part.name);
+  const edge=skin?18:Math.max(2,Math.min(9,Math.floor(Math.min(im.width,im.height)/5)));
+  const cellW=im.width/shape.w,cellH=im.height/shape.h;
+  const ox=relief?part.x:0,oy=relief?part.y:0;
+  const p = pixels.data, W=im.width, H=im.height, R=skin?5:3;
   // Alpha is never modified, so it doubles as the shape for modeled lighting.
   const alpha=(x,y) => x<0||y<0||x>=W||y>=H ? 0 : p[(y*W+x)*4+3];
   // Rigs are several times larger than a board cell, so the dots are sized to
@@ -30,13 +36,33 @@ function printed(im, amount, skin) {
   for (let y=0,k=0; y<im.height; y++) for (let x=0; x<im.width; x++,k+=4) {
     if (!p[k+3]) continue;
     const l = (p[k]*.26+p[k+1]*.62+p[k+2]*.12)/255;
-    const dot = (bayer[(((y/DOT)|0)&3)*4+(((x/DOT)|0)&3)]+.5)/16;
+    const dot = (bayer[((((y+oy)/DOT)|0)&3)*4+((((x+ox)/DOT)|0)&3)]+.5)/16;
     // Dither concentrates in the midtones; highlights and deep shadow stay clean.
     const mid=.4+.6*4*l*(1-l);
-    const contrast=(l-.32)*(skin?.17:.22);
-    let delta = amount*255*((Math.floor(l*LEVELS+dot)/LEVELS-l)*1.14*mid+contrast);
-    if (skin) {
-      // Soft top-left key light and a darker rim give the skin body and a bolder outline.
+    let delta;
+    if (relief) {
+      // The top and left edges catch the lamp. Let the lower rim turn into
+      // an ordered shadow rather than putting the same grain on every tone.
+      let light=0;
+      if (broad) {
+        const left=alpha(x-edge,y),right=alpha(x+edge,y);
+        const top=alpha(x,y-edge),bottom=alpha(x,y+edge);
+        const facing=(.42*(right-left)+.58*(bottom-top))/255;
+        light=.19*facing-.09*(1-(left+right+top+bottom)/1020);
+      }
+      if (skin) {
+        const nx=2*((x+.5)%cellW)/cellW-1,ny=2*((y+.5)%cellH)/cellH-1;
+        light+=.045-.077*(nx*nx+ny*ny)-.036*nx-.059*ny;
+      }
+      const value=Math.max(0,Math.min(1,l+light));
+      const dots=Math.floor(value*LEVELS+dot)/LEVELS-value;
+      const keepInk=Math.min(1,l*5);
+      delta=255*amount*keepInk*(light+1.03*dots*mid+(l-.47)*.075);
+    } else {
+      const contrast=(l-.32)*(skin?.17:.22);
+      delta=amount*255*((Math.floor(l*LEVELS+dot)/LEVELS-l)*1.14*mid+contrast);
+    }
+    if(skin&&!relief){
       const ax=alpha(x-R,y),bx=alpha(x+R,y),ay=alpha(x,y-R),by=alpha(x,y+R);
       const e=1-(ax+bx+ay+by)/1020, facing=((bx-ax)+(by-ay))/510;
       delta += 255*(-facing*.09*Math.min(1,e*2.5) - .15*e*e*2 + (.5-y/H)*.05);
@@ -60,7 +86,7 @@ export async function createBiology() {
     })),
     image(`${assetRoot}tissue.png`)
   ]);
-  let inkAmount = -1, impact = null, movement = null, falling = null;
+  let inkAmount = -1, inkRelief=false, impact = null, movement = null, falling = null;
   // Skin never animates, so it is painted once per dither setting. Animated
   // features live in their own layer and are drawn after seams and tears.
   const canvasFor = rig => {
@@ -69,23 +95,28 @@ export async function createBiology() {
     return canvas;
   };
   const frames = rigs.map(rig => ({skin:canvasFor(rig),feat:canvasFor(rig)}));
-  const stamps=new Int32Array(rigs.length).fill(-1);
+  const stamps=new Int32Array(rigs.length).fill(-1), emoStamps=new Float64Array(rigs.length).fill(-1);
+  // Spawn emote of the active piece: {id,at}; pending until the matching piece is drawn.
+  let emote = null, spawned = null;
   const skinReady=new Uint8Array(rigs.length);
   let layout = null, snapshot = [], samples = new Map(), seams = new Map(), eyeSets = new Map(), eyeTints = new Map();
   const pileCanvas=document.createElement('canvas'), pileContext=pileCanvas.getContext('2d');
 
   function ink(settings) {
     const amount = Math.max(0, Math.min(100, Number(settings?.dither ?? 0)));
-    if (amount === inkAmount) return;
-    inkAmount = amount;
-    stamps.fill(-1);skinReady.fill(0);
-    for (const rig of rigs) rig.ink = rig.images.map((im,i) => printed(im, amount/100, i===0));
+    const relief=!!settings?.circuit;
+    if (amount === inkAmount && relief === inkRelief) return;
+    inkAmount=amount;inkRelief=relief;
+    stamps.fill(-1);emoStamps.fill(-1);skinReady.fill(0);
+    rigs.forEach((rig,id)=>{
+      rig.ink=rig.images.map((im,i)=>printed(im,amount/100,i===0,relief,rig.parts[i],parts[id][0]));
+    });
     samples.clear();seams.clear();eyeSets.clear();eyeTints.clear();
     if (layout) for (const join of layout.joins) { join.image=null;join.eye=undefined; }
   }
 
   // layer: 0 bare skin, 1 animated features, 2 both.
-  function paintRig(c, id, t, settings, level=0, layer=2) {
+  function paintRig(c, id, t, settings, level=0, layer=2, emo=null) {
     const rig = rigs[id];
     const reduced = !!settings?.reduce;
     const time = reduced ? 0 : t/2.6 + id*.11;
@@ -97,13 +128,13 @@ export async function createBiology() {
     };
     for (let i=0; i<rig.parts.length; i++) {
       if (layer===0 ? i!==0 : layer===1 && i===0) continue;
-      jointLayer(c, rig.parts[i], rig.ink[i], phase, time, reduced ? 0 : null);
+      jointLayer(c, rig.parts[i], rig.ink[i], phase, time, reduced ? 0 : null, emo);
     }
   }
 
   // Animate the painted joints at 30 Hz. Board transforms, eyes responding
   // to a new voice, and impacts can still change between those samples.
-  function paintFrame(c,id,clock,settings,voice,layer=2) {
+  function paintFrame(c,id,clock,settings,voice,layer=2,emo=null) {
     const frame=frames[id];
     if(layer!==1){
       if(!skinReady[id]){
@@ -117,13 +148,36 @@ export async function createBiology() {
     if(layer===0) return;
     const speaking=voice?.id===id;
     const stamp=settings.reduce ? -2 : Math.floor(clock*30)*2+Number(speaking);
+    if(emo){
+      // The active piece gets its own layer, so same-species pile pieces stay calm.
+      const es=(stamp*2+Number(emo.landed))*64+Math.round(emo.brace*32);
+      if(emoStamps[id]!==es){
+        frame.emo ??= canvasFor(rigs[id]);
+        const fc=frame.emo.getContext('2d');
+        fc.clearRect(0,0,frame.emo.width,frame.emo.height);
+        paintRig(fc,id,clock+id*1.61,settings,speaking?voice.level:0,1,emo);
+        emoStamps[id]=es;
+      }
+      drawFeatures(c,frame.emo,settings,emo);
+      return;
+    }
     if(stamps[id]!==stamp){
       const fc=frame.feat.getContext('2d');
       fc.clearRect(0,0,frame.feat.width,frame.feat.height);
       paintRig(fc,id,clock+id*1.61,settings,speaking?voice.level:0,1);
       stamps[id]=stamp;
     }
-    c.drawImage(frame.feat,0,0);
+    drawFeatures(c,frame.feat,settings,null);
+  }
+  function drawFeatures(c,canvas,settings,emo) {
+    if(!settings.circuit||!settings.dither){c.drawImage(canvas,0,0);return}
+    // Cast the assembled face once, not every tooth, eyelid and pupil.
+    const lift=emo?1+.6*emo.env+.35*emo.brace-.38*emo.hit:1;
+    c.save();
+    c.shadowOffsetX=.8*lift;c.shadowOffsetY=1.45*lift;
+    c.shadowColor=`rgba(27,5,23,${settings.dither*.006})`;
+    c.shadowBlur=1.2;
+    c.drawImage(canvas,0,0);c.restore();
   }
   function phaseAge(s) { return s.time ?? (s.tick || 0)/120; }
 
@@ -407,6 +461,11 @@ export async function createBiology() {
     const reduced=!!settings?.reduce;
     const t=clock + id*1.61 + ox*.13 + oy*.07;
     const now=phaseAge(s);
+    let emo=null;
+    if(settings.circuit&&!reduced&&mode!==1){
+      if(isActive&&emote?.id===id)emo=emoteFrame(id,now-emote.at,emote.brace);
+      else if(distance===0&&mask===15&&impact)emo=emoteFrame(id,now-impact.at,0,true);
+    }
     let squash = reduced ? 0 : .012*Math.sin(t*2.4);
     if (!reduced && impact && Number.isFinite(distance)) {
       const age=now-impact.at-distance*.045;
@@ -421,6 +480,12 @@ export async function createBiology() {
     c.translate(x+(ox+shape.w/2)*u,y+(oy+shape.h/2)*u);
     // A tall piece must never pull its end farther back than the scar covers.
     if (!isActive) squash=Math.min(squash,.18/shape.h);
+    // One registration for skin, wounds and face. Compress into the
+    // footprint only slightly; never shrink the pile away from its joins.
+    if(settings.circuit){
+      squash=isActive?squash*.58:Math.max(-.025,Math.min(.018/shape.h,squash));
+      c.translate(0,shape.h*u*squash*.5);
+    }
     c.scale(1+squash*.26,1-squash);
     c.rotate(rot*Math.PI/2);
     c.translate(-base.w*u/2,-base.h*u/2);
@@ -430,6 +495,9 @@ export async function createBiology() {
       c.translate(-32,-32);
     };
     if (mode!==2) { rigScale();paintFrame(c,id,clock,settings,voice,0);c.restore(); }
+    if(isActive&&settings.circuit&&settings.readout.holdEnabled){
+      settings.circuit.outline(c,u,s,settings.readout,settings.reduce);
+    }
     // Exposed original neighbours are tears even if a collapsed row makes
     // the remaining cells touch again in board space.
     if (mode!==1 && mask!==15) {
@@ -464,7 +532,7 @@ export async function createBiology() {
         }
       }
     }
-    if (mode!==1) { rigScale();paintFrame(c,id,clock,settings,voice,1);c.restore(); }
+    if (mode!==1) { rigScale();paintFrame(c,id,clock,settings,voice,1,emo);c.restore(); }
     c.restore();
   }
 
@@ -491,19 +559,7 @@ export async function createBiology() {
       pileContext.drawImage(contact(join),-u*SEAM/128,-u*.5,u*SEAM/64,u);
       pileContext.restore();
     }
-    if (settings.fusionEyes) for (const join of graph.joins) {
-      const eye=eyeFor(join);
-      if (!eye) continue;
-      const {a,dx,dy}=join, cx=(a.x+(dx?1:.5))*u+eye.ox*u, cy=(a.y+(dy?1:.5))*u+eye.oy*u;
-      const look=settings.reduce ? 0 : Math.sin(clock*1.3+eye.seed)*eye.shift;
-      pileContext.save();
-      pileContext.translate(cx-eye.w*u/2,cy-eye.h*u/2);
-      pileContext.scale(eye.k*u,eye.k*u);
-      pileContext.drawImage(eye.back,0,0);
-      pileContext.drawImage(eye.gaze,look,0);
-      pileContext.restore();
-    }
-    // Nearby abilities rim-light only the bare skin and seams; faces and eyes are painted after.
+    // Keep the wash on the skin. Both kinds of eyes sit above it.
     const waves=settings.reduce ? null : settings.readout?.waves;
     if (waves?.length) {
       const pc=pileContext;
@@ -518,13 +574,35 @@ export async function createBiology() {
       }
       pc.restore();
     }
+    if(settings.fusionEyes) for (const join of graph.joins) {
+      const eye=eyeFor(join);
+      if (!eye) continue;
+      const {a,dx,dy}=join, cx=(a.x+(dx?1:.5))*u+eye.ox*u, cy=(a.y+(dy?1:.5))*u+eye.oy*u;
+      const look=settings.reduce ? 0 : Math.sin(clock*1.3+eye.seed)*eye.shift;
+      pileContext.save();
+      pileContext.translate(cx-eye.w*u/2,cy-eye.h*u/2);
+      pileContext.scale(eye.k*u,eye.k*u);
+      pileContext.drawImage(eye.back,0,0);
+      pileContext.drawImage(eye.gaze,look,0);
+      pileContext.restore();
+    }
     // Even a moving eyelid or tongue crossing a new eye keeps its original pixels.
     for (const g of graph.groups) body(pileContext,g.id,g.rot,g.ox,g.oy,g.cells,g.mask,0,0,u,clock,settings,voice,s,false,g.distance,2);
     c.save();
-    if (s.vision > phaseAge(s)) c.globalAlpha *= settings.reduce ? .35 : (Math.floor((s.vision-phaseAge(s))*2)%2===0 ? .23 : .8);
+    if (s.vision > phaseAge(s)) c.globalAlpha *= settings.reduce ? .35 : .39+.13*Math.cos((s.vision-phaseAge(s))*3);
     c.drawImage(pileCanvas,x,y);c.restore();
     if (s.status!=='won' && s.piece && parts[s.piece.id]) {
       const p=s.piece, shape=parts[p.id][p.rot], now=phaseAge(s);
+      // Initial piece has no spawn event; a held or dealt piece does.
+      if(spawned||!emote||emote.id!==p.id){
+        emote={id:p.id,at:spawned?.id===p.id?spawned.at:now,brace:0,last:now};
+        spawned=null;
+      }
+      if(settings.circuit&&!settings.reduce){
+        const target=smooth(1-((settings.landingY??s.rows)-p.y)/3);
+        emote.brace+=(target-emote.brace)*(1-Math.exp(-16*(now-emote.last)));
+        emote.last=now;
+      }
       if (!falling || falling.id!==p.id || falling.rot!==p.rot || p.y<falling.y || p.y-falling.y>1) {
         falling={id:p.id,rot:p.rot,y:p.y,at:now-.08};
       } else if (p.y!==falling.y) {
@@ -534,16 +612,17 @@ export async function createBiology() {
       const py=p.y-lag;
       const cells=shape.cells.map(([a,b])=>({x:p.x+a,y:py+b}));
       body(c,p.id,p.rot,p.x,py,cells,15,x,y,u,clock,settings,voice,s,true);
-    } else falling=null;
+    } else { falling=null;emote=null; }
   }
 
   function event(e,s) {
     const now=phaseAge(s);
     if (e.type==='lock') {
       impact={at:now,owner:s.nextOwner-1,x:e.x,y:e.y};
-    } else if (e.type==='move' || e.type==='rotate') movement={at:now};
+    } else if (e.type==='spawn') spawned={id:e.id,at:now};
+    else if (e.type==='move' || e.type==='rotate') movement={at:now};
   }
-  function reset() { impact=null; movement=null; falling=null; layout=null; snapshot=[]; }
+  function reset() { impact=null; movement=null; falling=null; emote=null; spawned=null; layout=null; snapshot=[]; }
   function portrait(c,id,cx,cy,maxW,maxH,clock,settings={}) {
     if (!rigs[id]) return;
     ink(settings);

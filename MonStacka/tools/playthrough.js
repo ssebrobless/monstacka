@@ -1,7 +1,10 @@
 // Headless player: decisions inspect the board, but every real action goes through step().
-// node tools/playthrough.js [--seed N] [--pace seconds] [--room 1.1|sprint] [--max-pieces N]
-import { create, step, bottom, fits, isSource, HZ } from '../src/engine.js';
+// Campaign rooms play as the shipped game does: size index 3 (12x22), config.circulation, the lesson unlock mask.
+// node tools/playthrough.js [--seed N] [--pace seconds] [--room 1.1|sprint|all] [--max-pieces N] [--size N]
+// Exits 1 when any campaign room is not won.
+import { create, step, bottom, fits, isSource, roomRules, HZ } from '../src/engine.js';
 import { missions, parts, sizes } from '../src/content.js';
+import { unlocks } from '../src/lessons.js';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => { const i = args.indexOf(name); return i < 0 ? fallback : args[i + 1]; };
@@ -9,7 +12,8 @@ const seed = Number(option('--seed', 1)) >>> 0;
 const pace = Number(option('--pace', 0.55));
 const maxPieces = Number(option('--max-pieces', 800));
 const room = option('--room', 'all');
-const size = Number(option('--size', 0));
+const sizeOption = option('--size', null);
+const size = sizeOption === null ? 3 : Number(sizeOption);
 if (!sizes[size] || !Number.isInteger(size) || !Number.isFinite(pace) || pace < 1/HZ) throw new Error('Invalid size or pace');
 const copy = s => JSON.parse(JSON.stringify(s));
 const rotation = [[], ['cw'], ['flip'], ['ccw']];
@@ -61,7 +65,7 @@ function value(s, p, y) {
 function choose(s) {
   let best = null;
   for (const useHold of [false, true]) {
-    if (useHold && (s.swapped || (s.config.mode === 'campaign' && !missions[s.config.room].hold))) continue;
+    if (useHold && (s.swapped || (s.config.mode === 'campaign' && !roomRules(s.config).hold))) continue;
     const base = copy(s);
     const prefix = useHold ? ['hold'] : [];
     if (useHold) { step(base, ['hold']); if (base.status !== 'playing') continue; }
@@ -91,7 +95,8 @@ function choose(s) {
   return best?.actions || ['drop'];
 }
 function play(mode, index) {
-  const config = { mode, room: index, size, seed, assists: mode === 'campaign' };
+  const campaign = mode === 'campaign';
+  const config = { mode, room: index, size: campaign ? size : 0, seed, assists: campaign, ...(campaign ? { circulation: true, unlocked: unlocks(index) } : {}) };
   const s = create(config), attacks = {}, stats = { warnings: 0, assists: 0, maxHeight: 0 };
   const receive = ev => { for (const e of ev) {
     if (e.type === 'attack') attacks[e.text] = (attacks[e.text] || 0) + 1;
@@ -117,4 +122,10 @@ function play(mode, index) {
 }
 const selected = room === 'all' ? [...missions.map((_, i) => ['campaign', i]), ['sprint', 0]] : room === 'sprint' ? [['sprint', 0]] : [['campaign', missions.findIndex(m => m.id === room)]];
 if (selected.some(([mode, index]) => mode === 'campaign' && index < 0)) throw new Error(`Unknown room ${room}`);
-for (const [mode, index] of selected) console.log(JSON.stringify(play(mode, index)));
+let failed = 0;
+for (const [mode, index] of selected) {
+  const result = play(mode, index);
+  if (result.status !== 'won') failed++;
+  console.log(JSON.stringify(result));
+}
+if (failed) process.exitCode = 1;

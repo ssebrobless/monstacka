@@ -43,7 +43,7 @@ export function isolateBanks(c,field){
  // Mask sky between cables with the actual hardware alpha. Leave room for
  // hand lettering just above the two side screens.
  c.save();c.globalCompositeOperation='destination-in';
- c.beginPath();c.rect(0,0,c.canvas.width,185);c.clip();
+ c.beginPath();c.rect(0,0,c.canvas.width,field.circuit?60:185);c.clip();
  c.drawImage(field.hardware,0,0);c.restore();
 }
 export function retract(ctx,frame,field,t){slideBanks(ctx,frame,field,duration-t)}

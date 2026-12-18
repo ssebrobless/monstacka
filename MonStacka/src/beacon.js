@@ -91,17 +91,22 @@ export function drawBeacon(c, s, f, shot, reduce) {
 
   const piece = s.piece;
   const maxPeek = Math.min(u * 1.1, Math.max(0, room(piece, side, f, cell, y, y + lh, cell * .2)));
-  const reach = ext * (u * 1.9 + maxPeek); // anchor to lamp edge, peek = maxPeek at full reach
   const wall = side < 0 ? f.x : f.x + f.w;
-  const ax = wall + side * u * 1.9; // anchor outside the chamber
+  // Cabinet inner edges are fixed at 573 / 1027, unlike the board width.
+  const edge = side < 0 ? 573 : 1027;
+  const clearance = Math.max(0, (edge-wall)*side);
+  const ax = wall + side * Math.min(clearance*.74, 46);
   const cy = y + lh / 2;
-  const tipX = ax - side * reach; // lamp's inner edge
+  const tipX = ax - side * ext * (Math.abs(ax-wall) + maxPeek);
   // Elbow lifts while moving, straightens when extended.
   const lift = reduce ? 0 : (1 - ext) * u * .9;
   const ex = (ax + tipX) / 2, ey = cy - u * .55 - lift;
 
   c.save();
   c.globalAlpha = fade;
+  const slot=Math.min(u*.2,clearance*.25);
+  c.beginPath();c.rect(side<0?ax-slot:f.x,0,f.w+Math.abs(ax-wall)+slot,c.canvas.height);
+  c.clip();
   // Clip all bloom and linkage, not only the lamp, out of occupied cells.
   c.beginPath();c.rect(0,0,c.canvas.width,c.canvas.height);
   if(piece)for(const [dx,dy] of parts[piece.id][piece.rot].cells)

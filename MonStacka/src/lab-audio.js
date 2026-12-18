@@ -7,15 +7,18 @@
 //   lab-bubble-small.ogg   Ocean game ... air tank bubble small  (sfx 3018, same category page)
 //   lab-pop.ogg            Egg bubble pop       https://mixkit.co/free-sound-effects/bubble/  (sfx 3192), +8 dB
 //   lab-valve.ogg          Plastic bubble click https://mixkit.co/free-sound-effects/bubble/  (sfx 1124), +6 dB, limited
-//   lab-vent.ogg           Volcanic bubbles wind, 30.0-32.4 s slice (sfx 1155)
+//   lab-vent.ogg           Volcanic bubbles wind (sfx 1155), source of the release swoosh.
+//   lab-drip.ogg           Small bubble (3018), filtered with a trace of static, 8-bit sample hold.
+//   lab-static.ogg         Vent swell mixed with crushed noise, 8-bit sample hold, rolled off at 2.7 kHz.
 //   lab-dose-potion.ogg    Video game magic potion (sfx 2830)
 // The "Deep water bubbles" track is the one already credited in MonStacka-Art/Pressure Seal Lab.html.
 // Direct files: https://assets.mixkit.co/active_storage/sfx/<id>/<id>-preview.mp3
 //
 // Cue map (engine event -> sound):
-//   Aggraso (6)  warning 'pressure'   buildup  : rising liquid swell
-//                attack  id 6         discharge: valve clunk + low pop + bubble burst
-//                relief  id 6         vent     : filtered hiss, fades out
+//   Aggraso (6)  warning 'pressure'   buildup  : one slow drip
+//                attack  (any id)     soft tape-slowed drips (1-3, per enemy), halved while an alarm pulse just played
+//                relief  id 6         vent     : subtle 8-bit static, tape-slowed
+//   guarded: static puff + one high drip; reserve: two quiet falling drips
 //                s.guardElapsed       pressure bed: deep bubbles that thicken as the guard clock fills
 //   Lysergicada (1) enemy spit: contamination; friendly Sedate: shimmer, bubbles and release.
 //   General     charge                valve tick + wet synth bleep, pitch climbs with the charge count; full: "ready" two-note gloop
@@ -32,15 +35,18 @@ const FILES = {
   small: url('lab-bubble-small'),
   pop: url('lab-pop'),
   valve: url('lab-valve'),
-  vent: url('lab-vent'),
+  drip: url('lab-drip'),
+  static: url('lab-static'),
   potion: url('lab-dose-potion'),
 };
+// Per attack id: [drips, gain, base rate]
+const THREAT_DRIP = {0: [3, 0.3, 1.15], 1: [1, 0.34, 1.1], 2: [2, 0.32, 0.9], 3: [2, 0.32, 0.75], 4: [1, 0.34, 1], 5: [1, 0.34, 0.85], 6: [2, 0.34, 0.8]};
 const MASTER = 0.5;
 const COOLDOWN = 0.06;
 const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 
 export function createLabAudio() {
-  let ctx = null, master = null, active = false, rate = 1, lastTime = 0;
+  let ctx = null, master = null, active = false, rate = 1, lastTime = 0, alarmAt = -9;
   const buffers = {}, loading = {}, voices = new Set(), lastAt = {};
   const beds = {};
   let generation=0,sedated=false,decoded=false,noiseBuf=null;
@@ -210,7 +216,7 @@ export function createLabAudio() {
   }
 
   // ---- public API
-  function sync(playing, muted, r = 1) {
+  function sync(playing, muted, r = 1, volume = 1) {
     rate = clamp(Number(r) || 1, 0.25, 4);
     const on = !!playing && !muted;
     if (!on) {
@@ -222,6 +228,7 @@ export function createLabAudio() {
       return;
     }
     if (!ensureCtx()) return;
+    master.gain.setTargetAtTime(MASTER * clamp(volume), ctx.currentTime, .015);
     active = true;
     // Called inside the user's play/unmute click, so resume() is allowed to unlock the context.
     if (ctx.state !== 'running') ctx.resume().catch(() => {});
@@ -237,35 +244,20 @@ export function createLabAudio() {
       return;
     }
     const t = e.type;
-    if (t === 'warning' && e.id === 6 && e.text === 'pressure') { // Aggraso: buildup
-      play('liquid', {gain: 0.5, rate: 0.7, rateTo: 1.35, glide: 1.6/rate, lp: 2400, swell: .25/rate, dur: 1.9/rate, fade: 0.25});
-      synth('pressW', {f: 55, to: 110, dur: 1.6, gain: 0.2, lp: 200, lpTo: 900, q: 10, wob: 6, depth: 80, grit: 2, gap: 1});
-    } else if (t === 'attack' && e.id === 6) { // Aggraso: discharge
-      synth('press', {f: 90, to: 38, dur: 0.6, type: 'sawtooth', gain: 0.32, lp: 700, lpTo: 90, q: 9, wob: 9, depth: 120, grit: 3, gap: 0.3});
-      play('valve', {gain: 0.7, rate: 0.55});
-      play('pop', {gain: 0.55, rate: 0.55, delay: 0.03});
-      play('bed', {gain: 0.5, rate: 1.2, lp: 1600, dur: 1.2, fade: 0.5, delay: 0.05});
-    } else if (t === 'relief' && e.id === 6) { // Aggraso: vent
-      play('vent', {gain: 0.32, rate: 1.1, hp: 700, lp: 6000, fade: 0.8});
-    } else if (t === 'attack' && e.id === 0) { // Rush: three falling squelches
-      for (let i = 0; i < 3; i++) synth('rush' + i, {f: 170 - i * 20, to: 60, dur: 0.18, gain: 0.2, lp: 1200, lpTo: 150, q: 12, wob: 14, depth: 150, grit: 2, delay: i * 0.1, gap: 0.5});
-      play('valve', {gain: 0.4, rate: 0.7});
-    } else if (t === 'attack' && e.id === 2) { // Prediction: uneasy two-tone warble
-      synth('pred1', {f: 160, to: 150, dur: 0.35, type: 'triangle', gain: 0.22, lp: 700, q: 5, wob: 5, depth: 90, gap: 0.5});
-      synth('pred2', {f: 119, to: 112, dur: 0.4, type: 'triangle', gain: 0.22, lp: 600, q: 5, wob: 5, depth: 90, delay: 0.2, gap: 0.5});
-    } else if (t === 'attack' && e.id === 3) { // Hunger: wet gulps
-      for (let i = 0; i < 2; i++) synth('hung' + i, {f: 140, to: 55, dur: 0.22, type: 'square', gain: 0.17, lp: 600, lpTo: 120, q: 11, wob: 11, depth: 100, grit: 2, delay: i * 0.17, gap: 0.5});
-      play('small', {gain: 0.25, rate: 0.6, lp: 1500, dur: 0.5, fade: 0.2});
-    } else if (t === 'attack' && e.id === 4) { // Vision: hazy rising warble
-      synth('vis', {f: 90, to: 200, dur: 0.7, type: 'sine', gain: 0.24, lp: 900, lpTo: 400, q: 4, wob: 8, depth: 220, gap: 0.8});
-      play('liquid', {gain: 0.25, rate: 0.6, rateTo: 0.9, glide: 0.7, lp: 1500, dur: 0.8, fade: 0.3});
-    } else if (t === 'attack' && e.id === 5) { // Claim: sticky slap and drag
-      synth('claim', {f: 0, dur: 0.16, type: 'noise', gain: 0.35, lp: 1800, lpTo: 200, q: 8, gap: 0.5});
-      synth('claimT', {f: 110, to: 50, dur: 0.3, type: 'sawtooth', gain: 0.2, lp: 500, lpTo: 100, q: 9, wob: 7, depth: 120, grit: 2, delay: 0.05, gap: 0.5});
-      play('pop', {gain: 0.3, rate: 0.7, delay: 0.1});
-    } else if (t === 'attack' && e.id === 1) { // Enemy spit
-      synth('spit', {f: 0, dur: 0.35, type: 'noise', gain: 0.3, lp: 2500, lpTo: 300, q: 10, gap: 0.5, optional: true});
-      play('liquid', {gain: 0.42, rate: 1.1, rateTo: 1.25, glide: 0.8, lp: 3600, hp: 200, dur: 1, fade: 0.3});
+    if (t === 'warning' && e.id === 6 && e.text === 'pressure') { // Aggraso: buildup, one slow drip
+      drip(1, 0.34, 0.8);
+    } else if (t === 'attack') { // every enemy attack: soft tape-slowed drips, no synth tones
+      const [n, g, r] = THREAT_DRIP[e.id] || [1, 0.4, 1];
+      drip(n, g, r);
+    } else if (t === 'relief' && e.id === 6) { // Aggraso: vent, subtle 8-bit static
+      play('static', {gain: 0.4, rate: 1, rateTo: 0.62, glide: 0.3, fade: 0.1});
+    } else if (t === 'shield') {
+      play('static', {gain: 0.29, rate: 0.91, rateTo: 0.7, glide: 0.26, fade: 0.09});
+    } else if (t === 'guarded') { // intercept: short static puff and one high drip
+      play('static', {gain: 0.34, rate: 1.1, rateTo: 0.7, glide: 0.25, fade: 0.08});
+      drip(1, 0.28, 1.3, 0.05, true);
+    } else if (t === 'reserve') { // reserve kept: two quiet falling drips
+      drip(2, 0.26, 1.05, 0, true);
     } else if (t === 'assist' && e.id === 1) { // Lysergicada: activation
       play('potion', {gain: 0.45, rate: 1.05, dur: 1.8, fade: 0.5});
     } else if (t === 'waveEnd') {
@@ -304,9 +296,21 @@ export function createLabAudio() {
       for (let i = 0; i < 2; i++) synth('deny' + i, {f: 62, to: 55, dur: 0.07, type: 'square', gain: 0.2, lp: 260, q: 2, grit: 3, delay: i * 0.1, gap: 0.35});
     } else if (t === 'alarm' || (t === 'warning' && e.id === -1)) { // imminent threat: low pulse pitched per enemy
       const id = t === 'alarm' ? e.id : 6, k = 'alarm';
+      alarmAt = ctx.currentTime;
       const base = [74, 82, 92, 65, 110, 87, 70][id] || 80;
-      synth(k, {f: base, to: base * 0.9, dur: 0.22, type: 'sawtooth', gain: 0.17, lp: 500, lpTo: 220, q: 8, wob: 9, depth: 60, grit: 1, gap: 1.2});
-      synth(k + '2', {f: base * 1.5, to: base * 1.35, dur: 0.2, type: 'sawtooth', gain: 0.13, lp: 500, lpTo: 220, q: 8, wob: 9, depth: 60, grit: 1, delay: 0.2, gap: 1.2});
+      synth(k, {f: base * 1.5, to: base, dur: 0.26, type: 'sine', gain: 0.09, lp: 450, lpTo: 240, q: 1, gap: 1.2});
+      play('drip', {gain: 0.23, rate: base / 85, fade: 0.08});
+    }
+  }
+
+  // Soft threat drip: n tape-slowed drips, each quieter and lower than the last. Within 1.2 s of an alarm pulse
+  // only one drip at half level plays, so the two never stack. `always` skips that duck (guarded/reserve).
+  function drip(n, gain, r, delay = 0, always = false) {
+    const ducked = !always && ctx.currentTime - alarmAt < 1.2;
+    if (ducked) { n = 1; gain *= 0.5; }
+    for (let i = 0; i < n; i++) {
+      const ri = r * (1 - 0.12 * i);
+      play('drip', {gain: gain * (1 - 0.25 * i), rate: ri, rateTo: ri * 0.7, glide: 0.3, delay: delay + i * 0.22, fade: 0.08});
     }
   }
 

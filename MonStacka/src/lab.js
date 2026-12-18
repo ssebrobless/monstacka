@@ -9,6 +9,8 @@ import * as gallery from './gallery.js';
 import {createCues} from './lab-cues.js';
 import {createDock} from './docking.js';
 import {createLabAudio} from './lab-audio.js';
+import {signal as chamberSignal,ambience} from './chamber.js';
+import {loadCirculation} from './circulation.js';
 import {populate, forceNext, prime, triggerAssist, triggerEnemy} from './lab-sim.js';
 
 const $=id=>document.getElementById(id);
@@ -29,7 +31,7 @@ const help=[
 ];
 const threats=['Boost enemy difficulty and pressure.','Cancel charge and block assists. Clear a line to recover.','Cut the marked piece’s line value.','Eat a monster at the top of the stack.','Dim the pile temporarily.','Stitch a monster next to the source. Clear another line to free it.','Raise the floor. Clear a line or wait 6 seconds to release it.'];
 const guide={pressure:'Watch the warning on the right. When the floor rises, press Space to clear the gap and release the row.',sedate:'Press Space to land Lysergicada. Watch the charge discharge and the next monster slow down for 8 seconds.',normal:'Pick a test to replay it from the same starting position. Tests replace the current pile.'};
-let bio,controller,s,scene='room',index=0,playing=false,unlocked=false,muted=false;
+let bio,controller,circuit,s,scene='room',index=0,playing=false,unlocked=false,muted=false;
 let age=0,last=0,lag=0,dirty=true,field,doors,focus=0,signalTimer,patch={};
 const keys=[],lights=new Map();
 const down=k=>lights.get(k)>s.tick;
@@ -89,23 +91,36 @@ function destinations(){
 }
 function setup(i=index,example='normal'){
  missions[index]=catalog[index];index=i;
- const spec=missions[i]={...catalog[i],...patch};
+ const enabled=$('circuit').checked;
+ const finale=enabled&&i===19&&example==='normal';
+ const spec=missions[i]={...catalog[i],...(finale?{gravity:.32,lock:.3,preview:2,enemies:[6,5,3]}:{}),...patch};
+ options.circuit=enabled?circuit:null;
+ circuit.reset();
+ $('circuitTools').hidden=!enabled;
+ $('policy').disabled=enabled;
+ $('limit').disabled=enabled;
+ $('hold').disabled=enabled;
+ if(enabled){spec.time=0;spec.hold=true;$('policy').value='preserve';select('preset','')}
+ else if(!Object.keys(patch).length)select('preset','original');
+ help[6]=enabled?'Release one pressure row and block the next hit.':'Remove up to 6 waste cells.';
  if(example==='pressure')spec.enemies=[6];
  if(example==='sedate'||example==='training'){spec.enemies=[];spec.hold=true;spec.mute=false}
  switchScene('room');destinations();
- const lab={threshold:Number($('threshold').value),policy:$('policy').value};
+ const lab={threshold:Number($('threshold').value),policy:enabled?'preserve':$('policy').value,circulation:enabled,finale};
  s=create({mode:'campaign',room:i,size:Number($('size').value),assists:true,seed:17,lab});
  for(const [id,key] of Object.entries(tuning))$(id).value=spec[key];
  $('hold').checked=spec.hold;
  $('charge').replaceChildren();for(let n=0;n<=lab.threshold;n++)$('charge').add(new Option(n===lab.threshold?`${n} · Trigger`:`${n} / ${lab.threshold}`,n));
- $('log').replaceChildren();$('guide').textContent=guide[example];
+ $('log').replaceChildren();
+ $('guide').textContent=finale?'No deadline. Watch the gauge as you damage the room. Clear a line to vent stress.':guide[example];
+ describe();
  if(example==='pressure'){
   populate(s,'gap');s.guardElapsed=guardInterval(s)-2.15;
  }else if(example==='sedate'){
   populate(s,'low');prime(s,1);
  }
  bio.reset();cues.reset();prepare();run(false);
- note(`${spec.id} · ${spec.title} — ${example==='normal'?'room ready':example==='pressure'?'isolated Guard Pressure':'isolated Sedate'}`);
+ note(`${spec.id} · ${spec.title} — ${example==='normal'?'room ready':example==='pressure'?'isolated Guard Pressure':example==='training'?'Hold practice':'isolated Sedate'}`);
  if(example==='normal')note(`Threats: ${spec.enemies.map(id=>gallery.attacks[id]).join(' · ')||'None'}`,'enemy');
  if(example==='sedate')events(step(s,['hold']));
  update();draw();
@@ -123,24 +138,18 @@ function example(which){
  setup(index,which);start();
  if(which==='sedate')note('Press Space to activate Sedate','friend');
 }
-const equipmentSounds=new Set(['charge','relief','released','stored','preserved','hold']);
 function events(batch){
  for(const e of batch){
-  const cue=e.type==='warning'&&['Hold locked','Place before swapping'].includes(e.text)?{type:'denied',id:s.piece.id,text:e.text}:e;
   gallery.event(e,s);
+  chamberSignal(e,s,cues,equipmentAudio,sound,options.circuit);
   if(e.type==='hold'){
    const incoming=batch[batch.indexOf(e)+1];
-   const swap=s.fromHold||batch.some(item=>item.type==='lock');
-   equipmentAudio.event(swap?{type:'swapIn',id:incoming.id}:e,s);
-   note(`${names[e.id]} stored · ${names[incoming.id]} ${swap?'retrieved':'from queue'}`,'friend');
-  }else equipmentAudio.event(cue,s);
-  cues.event(cue,s);
-  // Keep monster voices and board movement, but don't layer the old interface
-  // tones on top of the new valve, charge and pressure recordings.
-  const equipment=equipmentSounds.has(e.type)||((e.type==='warning'||e.type==='attack')&&e.id===6)||(e.type==='assist'&&e.id===1);
-  sound.event(e,!equipment);
+   note(`${names[e.id]} stored · ${names[incoming.id]} ${e.retrieved?'retrieved':'from queue'}`,'friend');
+  }
   switch(e.type){
    case 'lock':note(`${names[e.id]} landed`);break;
+   case 'guarded':note(`Guarded · ${gallery.attacks[e.id]} intercepted`,'friend');break;
+   case 'reserve':note(`${e.count<0?'On deck':'Reserve '+(e.count+1)} · ${ABILITIES[e.id]} ${e.text}`,'friend');break;
    case 'clear':note(`${e.count} line${e.count===1?'':'s'} cleared · score ${s.score}`,'friend');break;
    case 'charge':note(`Hold charged · ${e.count} / ${s.config.lab.threshold}`,'friend');break;
    case 'stored':note(`${ABILITIES[e.id]} stored · waiting for a target`,'friend');break;
@@ -148,8 +157,8 @@ function events(batch){
    case 'released':note(`${ABILITIES[e.id]} released · ${e.count} affected`,'friend');break;
    case 'assist':note(`${names[e.id]} · ${ABILITIES[e.id]} · ${e.id===active(s)?help[e.id]:e.text}`,'friend');break;
    case 'attack':note(`${names[e.id]} · ${gallery.attacks[e.id]} · ${e.text==='rush pressure'?'extra pressure row':threats[e.id]}`,'enemy');break;
-   case 'relief':note(`${e.id===6?'Pressure released':'Assists available again'} · ${e.text==='clear'?'line clear':'expired'}`,'friend');break;
-   case 'warning':note(e.text==='pressure'?'Guard Pressure · floor rises in 2s':e.text,'enemy');break;
+   case 'relief':note(`${e.id===6?'Pressure released':'Assists available again'} · ${e.text==='clear'?'line clear':e.text}`,'friend');break;
+   case 'warning':note(e.text==='strike'?`${gallery.attacks[e.id]} incoming`:e.text==='pressure'?'Guard Pressure · floor rises in 2s':e.text,'enemy');break;
    case 'lose':case 'win':note(e.text);break;
   }
  }
@@ -170,10 +179,15 @@ function update(){
  if($('clock').textContent!==time)$('clock').textContent=time;
  const stats=`${s.score} pts · ${s.lines} lines · ${s.drops} placed`;
  if($('stats').textContent!==stats)$('stats').textContent=stats;
+ if(options.circuit){
+  const bank=`1 · ${ABILITIES[s.reserves[0]]??'Empty'}   /   2 · ${ABILITIES[s.reserves[1]]??'Empty'}`;
+  const status=bank+(s.shield?' · Guarded':'')+(s.config.lab.finale?` · ${s.incoming>=0?gallery.attacks[s.incoming]+' incoming':s.untilStrike+' to strike'}`:'');
+  if($('reserveInfo').textContent!==status)$('reserveInfo').textContent=status;
+ }
  if(document.activeElement!==$('charge')&&Number($('charge').value)!==s.charge)$('charge').value=s.charge;
  const locked=!missions[index].hold;
  for(const id of ['charge','prime','assist'])$(id).disabled=locked;
- const msg=locked?'Hold locked in this room. Enable it under Balance.':s.spit>s.time?'Assists blocked. Clear a line to recover.':s.storedAssist>=0?`${ABILITIES[s.storedAssist]} is waiting for a target.`:s.fromHold?`Land ${names[s.piece.id]} to ${s.charge>=s.config.lab.threshold-1?'activate '+ABILITIES[s.piece.id]:'gain a charge'}.`:s.swapped?'Place this piece before swapping again.':s.hold===null?'C stores a monster. Retrieve it later and land it to earn a charge.':`C retrieves ${names[s.hold]}. ${help[s.hold]}`;
+ const msg=locked?'Hold locked in this room. Enable it under Balance.':s.spit>s.time?'Assists blocked. Clear a line to recover.':s.prepared>=0?`Land to release ${ABILITIES[s.prepared]} from reserve.`:s.storedAssist>=0?`${ABILITIES[s.storedAssist]} is waiting for a target.`:s.fromHold?`Land ${names[s.piece.id]} to ${s.charge>=s.config.lab.threshold-1?'activate '+ABILITIES[s.piece.id]:'gain a charge'}.`:s.swapped?'Place this piece before swapping again.':s.hold===null?'C stores a monster. Retrieve it later and land it to earn a charge.':`C retrieves ${names[s.hold]}. ${help[s.hold]}`;
  if($('holdHelp').textContent!==msg)$('holdHelp').textContent=msg;
 }
 let lastTempo=0,lastRows=0,lastFriendly=-1,lastHostile=-1,lastBreak=false,lastTrack;
@@ -202,12 +216,12 @@ function draw(){
    const audible=muted||!options.music?null:score;
    musicReadout(audible);
    if(!options.reduce)options.readout.rhythm=audible;
-   equipmentAudio.update(s);
-   if(options.readout.ended)equipmentAudio.event({type:'waveEnd'},s);
-   if(options.readout.alarm!=null)equipmentAudio.event({type:'alarm',id:options.readout.alarm},s);
+   ambience(s,options.readout,equipmentAudio);
   }
   gallery.matchFrame(s,options,down,sound.voice,!playing);
   cues.draw(ctx,s,field,options.reduce,options.dither);
+  gallery.foreground(s,options);
+  options.circuit?.feedback(ctx,s,field,options.reduce);
   update();
  }else if(scene==='hall')gallery.hallFrame(age,focus);
  else if(scene==='exit'&&gallery.exitFrame(age)){
@@ -251,6 +265,7 @@ function exitRoom(){
  const settled={...s,status:'won'};
  gallery.matchFrame(settled,options,down,sound.voice,true);
  cues.draw(ctx,settled,field,options.reduce,options.dither);
+ gallery.foreground(settled,options);
  gallery.beginExit(s);switchScene('exit');run(true);
 }
 function ending(){
@@ -259,6 +274,7 @@ function ending(){
 film.onended=()=>{switchScene('end');run(false);$('endTitle').hidden=false;$('endTitle').style.opacity=1;$('enter').hidden=false;$('enter').textContent='Return to chamber'};
 function describe(){
  const id=monster();
+  $('lesson').textContent=`Practice both sides · ${names[id]}`;
  for(const [control,label,value] of [['assist','Friendly',ABILITIES[id]],['attack','Enemy',gallery.attacks[id]]]){
   const small=document.createElement('small');small.textContent=label;$(control).replaceChildren(small,value);
  }
@@ -290,6 +306,9 @@ function submit(action){
  keys.push(action);
 }
 function navigate(code){
+ if(scene==='room'&&options.circuit&&/^Digit[12]$/.test(code)){
+  submit('reserve'+code.at(-1));return true;
+ }
  if(code==='KeyV'){clean();return true}
  if(scene==='hall'){
   if(code.startsWith('Arrow')){focus=(focus+doors.length+(['ArrowLeft','ArrowUp'].includes(code)?-1:1))%doors.length;dirty=true;return true}
@@ -304,6 +323,18 @@ function wire(){
  gallery.floors.forEach((name,i)=>$('floor').add(new Option(`0${i+1} · ${name}`,i)));
  sizes.forEach(([w,h],i)=>$('size').add(new Option(`${w} × ${h}`,i)));
  $('size').value=3;
+ options.actionFirst=true;select('layout','response');
+ $('circuit').onchange=()=>jump(index);
+ $('creation').onclick=()=>{ $('size').value=3;jump(19) };
+ $('probe').onclick=()=>{ensureRoom();start();events(triggerEnemy(s,6));update()};
+ $('protect').onclick=()=>{
+  setup(index,'training');
+  $('monster').value=6;describe();prime(s,6);
+  events(step(s,['hold']));
+  $('guide').textContent='Space arms Guard Break. Press Test hit to intercept pressure. Or press 1 to store, land, then press 1 and land again to fire.';
+  note('Aggraso ready · Space to arm or 1 / 2 to reserve','friend');
+  update();draw();
+ };
  for(const id of ['next','monster'])names.forEach((name,i)=>$(id).add(new Option(name,i)));
  $('monster').value=1;describe();$('monster').onchange=describe;
  $('floor').onchange=()=>jump(catalog.findIndex((_,i)=>floorOf(i)===Number($('floor').value)));
@@ -328,8 +359,6 @@ function wire(){
   for(const t of tabs){$(t.dataset.tab).hidden=tab!==t;t.setAttribute('aria-pressed',String(t===tab))}
   document.querySelector('.scroll').scrollTop=0;
  };
- const lessonLabel=()=>$('lesson').textContent=`Practice both sides · ${names[Number($('monster').value)]}`;
- $('monster').addEventListener('change',lessonLabel);lessonLabel();
  $('lesson').onclick=()=>{location.href=`./?lesson=${$('monster').value}`};
  $('holdDemo').onclick=()=>{
   setup(index,'training');
@@ -365,6 +394,7 @@ function wire(){
   if(scene==='room'||scene==='hall')prepare();else setup();
  };
  for(const b of $('preset').children)b.onclick=()=>{
+  $('circuit').checked=false;
   if(b.value==='original'){jump(index);return}
   select('preset',b.value);patch={time:150,gravity:.32,lock:.30,preview:2,hold:true};setup(19);
  };
@@ -385,7 +415,7 @@ function wire(){
 }
 async function boot(){
  document.querySelector('main').inert=true;document.querySelector('header').inert=true;
- [bio]=await Promise.all([createBiology(),cues.load()]);await gallery.loadGallery(bio);wire();setup();
+ [bio,circuit]=await Promise.all([createBiology(),loadCirculation(),cues.load()]);await gallery.loadGallery(bio);wire();setup();
  $('boot').hidden=true;document.querySelector('main').inert=false;document.querySelector('header').inert=false;
  requestAnimationFrame(frame);
 }

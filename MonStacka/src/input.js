@@ -1,4 +1,4 @@
-export function input({settings,menu,unlock,submit,back,navigate,accept,suspend,fullscreen}){
+export function input({settings,menu,unlock,submit,back,navigate,accept,suspend,fullscreen,lessonAction,retry}){
  const held=new Map(),pads=new Set();let attached=null;
  const keyName=code=>Object.keys(settings.controls).find(k=>settings.controls[k]===code)??({KeyX:'cw',KeyP:'pause',Escape:'pause'})[code];
  function press(code,action){
@@ -19,12 +19,18 @@ export function input({settings,menu,unlock,submit,back,navigate,accept,suspend,
   if(code==='KeyF'&&!keyName(code)){e.preventDefault();if(!e.repeat)fullscreen();return}
   if(menu.page){
    if(code==='Escape'||menu.page==='pause'&&keyName(code)==='pause'){e.preventDefault();if(!e.repeat)back();return}
+   if(menu.page==='results'){
+    // A last hard drop must not also activate the focused retry button.
+    if(keyName(code)==='drop'){e.preventDefault();return}
+    if(keyName(code)==='retry'){e.preventDefault();if(!e.repeat)retry();return}
+   }
    if(code.startsWith('Arrow')&&!e.target.matches?.('select')){e.preventDefault();menu.move(code.slice(5).toLowerCase());return}
    if(menu.page==='brief'&&!e.repeat&&keyName(code)&&!['pause','retry'].includes(keyName(code))&&code!=='Space'){e.preventDefault();accept()}
    return;
   }
   if(e.repeat){e.preventDefault();return}
   const action=keyName(code);
+  if(action&&action===lessonAction?.()){e.preventDefault();press(code,action);return}
   if(navigate(code)){e.preventDefault();return}
   if(action){e.preventDefault();press(code,action)}
  });
@@ -45,8 +51,13 @@ export function input({settings,menu,unlock,submit,back,navigate,accept,suspend,
    unlock();const dir=['Up','Down','Left','Right'][i-12];
    if(menu.page){
     if(dir)menu.move(dir.toLowerCase());else if(i===0||i===9)menu.activate();else if(i===1)back();
-   }else if(!navigate(dir?'Arrow'+dir:i===0?'Enter':i===1?'Escape':'')){
-    press(code,Object.keys(settings.pad).find(k=>settings.pad[k]===i));
+   }else{
+    const action=Object.keys(settings.pad).find(k=>settings.pad[k]===i);
+    const expected=lessonAction?.();
+    if(expected){
+     if(i===0&&expected==='next')submit('next');
+     else if(action===expected||action==='pause')press(code,action);
+    }else if(!navigate(dir?'Arrow'+dir:i===0?'Enter':i===1?'Escape':''))press(code,action);
    }
   }
  }

@@ -1,4 +1,5 @@
 // Image credits and adaptations: public/credits.html.
+import {circ} from './engine.js';
 export const tint=['#74eaff','#d795ff','#ffe658','#ff7052','#ffae58','#ff92c6','#b4f875'];
 const mint='#a6f6df',cream='#ffdfae';
 const clamp=n=>Math.max(0,Math.min(1,n));
@@ -107,6 +108,16 @@ function grip(side){
  }
  g.putImageData(pixels,0,0);
  const result={layer,w,h,x:ix*rackScale[0]-166,y:252+iy*rackScale[1]};gripMask.set(side,result);return result;
+}
+// Seat each photographed strip inside its bezel. Let the glass catch the
+// reflection, rather than painting a halo over the labels or the playfield.
+function bezel(c,x,y,w,color,level){
+ c.save();c.fillStyle='#05090b';c.fillRect(x-2,y-2,w+4,13);
+ c.globalAlpha=.65;c.drawImage(img.strip,0,0,1080,60,x,y,w,9);
+ c.globalCompositeOperation='screen';c.globalAlpha=.41+.52*level;
+ c.drawImage(strip(color),x,y,w,9);
+ c.globalAlpha=.09+.16*level;c.drawImage(strip(color),x,y-5,w,18);
+ c.restore();
 }
 function handles(c,center,color,beat){
  gripLayer??=document.createElement('canvas');
@@ -218,7 +229,7 @@ export function specimen(id,w,h,fill){
  return {d,down,up,lift,center:rest-lift*travel};
 }
 // The collar and foot overlap the glass edges, not the specimen.
-function bath(c,x,y,w,h,id,amount,t,lit,goal,stroke){
+function bath(c,x,y,w,h,id,amount,t,lit,goal,stroke,contents){
  const color=tint[id]??mint,v=clamp(amount),level=h*(1-v),left=-w/2;
  c.save();c.translate(x,y);
  if(v>0&&id!=null){
@@ -242,7 +253,8 @@ function bath(c,x,y,w,h,id,amount,t,lit,goal,stroke){
   if(lit)emission(c,left,level-h*.17,w,h*.55,color,.56+.12*Math.sin(t*4));
   c.beginPath();c.ellipse(0,level,w*.49,3+stroke*2,stroke*.035,0,Math.PI*2);c.strokeStyle=color+'be';c.lineWidth=1.5;c.stroke();
  }
- if(id!=null){
+ if(contents)contents(c);
+ else if(id!=null){
   // The sample sits behind the dye and glass: tinted where submerged,
   // dimmed above the surface, and only ever lifted away from the floor.
   const {d,center,lift}=specimen(id,w,h,v);
@@ -289,16 +301,23 @@ function route(startX,startY,endX,endY,bow){
  }
  const result={path,strips};harness.set(key,result);return result;
 }
-function hose(c,sx,sy,ex,ey,bow,color,level,travel,inlet=false){
+// Tubing stays on its own side of `edge`: the socket (drawn last) buries the
+// end, so no sleeve or dye ever reaches the board rail.
+function hose(c,sx,sy,ex,ey,bow,color,level,travel,inlet=false,edge=null){
  const {path,strips}=route(sx,sy,ex,ey,bow);
- c.save();c.lineJoin='round';c.lineWidth=9;c.strokeStyle='#060a0d';c.stroke(path);
+ c.save();c.lineJoin='round';
+ if(edge!=null){c.beginPath();if(ex>sx)c.rect(-60,-60,edge+60,1400);else c.rect(edge,-60,2200,1400);c.clip()}
+ c.save();c.translate(2,4);c.lineWidth=12;c.strokeStyle='#000';c.globalAlpha=.3;c.stroke(path);c.restore();
+ c.lineWidth=9;c.strokeStyle='#060a0d';c.stroke(path);
  c.lineWidth=5;c.strokeStyle=color;c.globalAlpha=level;c.stroke(path);
  for(const strip of strips){
   c.save();c.translate(strip.x,strip.y);c.rotate(strip.angle);
   if(travel>=0&&travel<1&&Math.abs(strip.offset-travel)<.12){c.globalAlpha=.95;c.fillStyle=color;c.fillRect(-.5,-2.5,strip.length+1,5)}
   c.globalAlpha=.64;c.drawImage(img.clear,strip.offset*640,0,22,88,-.4,-4,strip.length+.8,8);c.restore();
  }
+ c.globalAlpha=.2;c.lineWidth=5;c.strokeStyle='#000';c.setLineDash([1.2,3.8]);c.stroke(path);c.setLineDash([]);
  if(!inlet){
+  c.restore();c.save();
   c.globalAlpha=1;c.translate(ex,ey);if(ex<sx)c.scale(-1,1);
   c.drawImage(img.socket,-10,-9,20,18);
  }
@@ -314,6 +333,113 @@ function power(c,side){
  c.rotate(Math.PI/2);c.drawImage(img.socket,-22,-12,29,24);
  c.restore();
 }
+// Two clear return tubes follow the outside of the rack to the inlet ferrules.
+// A Hold exchange flushes both lines, but only a reserve event fills a syringe.
+const returns=[];
+function returnLine(index){
+ const y=618+90*index,left=22-index*13;
+ const path=new Path2D(),strips=[],clips=[];
+ let x=374,py=201,total=0;
+ path.moveTo(x,py);
+ function push(nx,ny){
+  const len=Math.hypot(nx-x,ny-py);
+  strips.push({x,y:py,angle:Math.atan2(ny-py,nx-x),len,start:total});
+  path.lineTo(nx,ny);total+=len;x=nx;py=ny;
+ }
+ function bend(cx,cy,ex,ey,n){
+  const sx=x,sy=py;
+  for(let j=1;j<=n;j++){const t=j/n,u=1-t;push(u*u*sx+2*u*t*cx+t*t*ex,u*u*sy+2*u*t*cy+t*t*ey)}
+ }
+ const clip=()=>clips.push({x,y:py,angle:strips[strips.length-1].angle});
+ // The run over the top clears the gauge (x180-301, y93-254) and droops
+ // deepest toward the left, each line with its own slack.
+ const top=50+10*index,sag=16-5*index,x0=306,x1=140,y0=top+6,y1=top+14;
+ bend(340,203,333,150,8);
+ bend(331,top-4,x0,y0,8);clip();
+ for(let k=1;k<=18;k++){
+  const u=k/18;
+  push(x0+(x1-x0)*u,y0+(y1-y0)*u+sag*Math.sin(Math.PI*Math.pow(u,1.45)));
+ }
+ clip();
+ bend(left+3,100+12*index,left,241,14);
+ bend(left-2,300,left+2,360,8);clip();
+ bend(left,420,left,y-23,16);
+ bend(left,y,40,y,7);
+ for(const seg of strips)seg.start/=total;
+ return {path,strips,clips};
+}
+// Deterministic sub-pixel tremor for a machine under alert; the glass moves
+// as a whole, so its liquid can never leave it. Reduced motion skips it.
+function rattle(c,t,k,power){
+ const a=power*1.1;
+ c.translate(a*Math.sin(t*79+k*2.3)*Math.sin(t*13+k),a*.6*Math.sin(t*97+k*1.7));
+}
+export function drawHoldJar(c,s,opts,biology){
+ printCabinet(opts.dither);
+ const e=opts.circuit.exchange,t=opts.reduce?0:s.time;
+ const still=opts.reduce||s.status!=='playing'||s.time===0;
+ const swap=still?1:clamp((t-e.at)/.46),dose=still?1:clamp((t-e.flowAt)/.38);
+ const kick=still?0:opts.circuit.jarKick(t);
+ for(let i=0;i<2;i++){
+  const {path,strips,clips}=returns[i]??=returnLine(i);
+  const pump=i===e.port&&dose<1;
+  const outward=pump?e.into>=0:i===0;
+  const hue=tint[pump?(outward?e.into:e.from):outward?e.old:s.hold]??mint;
+  const progress=pump?dose:swap;
+  const travel=outward?progress:1-progress;
+  const pivot=618+90*i;
+  const shear=kick/(pivot-201);
+  c.save();c.transform(1,0,-shear,1,shear*pivot,0);
+  c.lineJoin='round';
+  c.save();c.translate(3,5);c.lineWidth=13;c.strokeStyle='#000';c.globalAlpha=.3;c.stroke(path);c.restore();
+  c.lineWidth=11;c.strokeStyle='#05080a';c.stroke(path);
+  c.lineWidth=6;c.strokeStyle=hue+'41';c.stroke(path);
+  for(const seg of strips){
+   c.save();c.translate(seg.x,seg.y);c.rotate(seg.angle);
+   if(progress>0&&progress<1&&Math.abs(seg.start-travel)<.1){
+    c.fillStyle=hue;c.fillRect(-.4,-3,seg.len+1,6);
+   }
+   c.globalAlpha=.72;c.drawImage(img.clear,seg.start*630,0,24,88,-.4,-4,seg.len+1,8);
+   c.restore();
+  }
+  // Corrugation ribs and a soft top highlight, then saddle clips where the line rests on the cabinet.
+  c.globalAlpha=.2;c.lineWidth=6;c.strokeStyle='#000';c.setLineDash([1.2,4]);c.stroke(path);c.setLineDash([]);
+  c.globalAlpha=.1;c.lineWidth=1.2;c.strokeStyle='#fff';c.translate(-1.5,-1.5);c.stroke(path);
+  c.restore();
+  for(const k of clips){
+   c.save();c.translate(k.x,k.y);c.rotate(k.angle);c.shadowColor='#0009';c.shadowBlur=3;c.shadowOffsetY=2;
+   c.drawImage(img.foot,-4,-9,8,18);c.restore();
+  }
+  c.drawImage(img.socket,29,609+90*i,23,18);
+ }
+ const outgoing=e.old!=null&&swap<.44;
+ const id=outgoing?e.old:s.hold;
+ const amount=outgoing?1-swap/.44:clamp((swap-(e.old==null?0:.44))/(e.old==null?1:.56));
+ const visible=amount*amount*(3-2*amount);
+ c.save();c.translate(444,234);c.rotate(kick*.008);c.translate(-444,-234);
+ bath(c,444,98,169,130,id,id==null?.14:.88,t,swap<1,0,0,ctx=>{
+  if(id==null){
+   text(ctx,'EMPTY',0,73,113,21,'#acbdb7');return;
+  }
+  // Drain the original silhouette in narrow horizontal slices into the outlet.
+  if(visible<1){
+   if(!portraitBuffer){
+    portraitBuffer=document.createElement('canvas');
+    portraitBuffer.width=150;portraitBuffer.height=108;
+   }
+   const b=portraitBuffer.getContext('2d');
+   b.clearRect(0,0,150,108);biology.portrait(b,id,75,54,147,103,t,opts);
+   for(let y=0;y<108;y+=3){
+    const v=y/108,stretch=visible+(1-visible)*v*v*.17;
+    const x=(1-visible)*(-69+Math.sin(v*13+t*18)*5);
+    ctx.drawImage(portraitBuffer,0,y,150,3,x-75*stretch,110-(108-y)*visible,150*stretch,3*visible+.5);
+   }
+  }else biology.portrait(ctx,id,0,60+Math.sin(t*2)*2,143,98,t,opts);
+ });
+ c.drawImage(img.socket,359,193,25,19);
+ c.restore();
+}
+let portraitBuffer;
 function cabinet(c,x){
  c.save();c.shadowColor='#000b';c.shadowBlur=11;c.shadowOffsetY=6;c.drawImage(img.recess,x-111,264,222,457);c.restore();
 }
@@ -362,20 +488,29 @@ export function drawInjectors(c,s,f,ui,reduce,dither=98){
  cabinet(c,462);cabinet(c,1138);
  const pot=assist==null?0:ui.amount;
  const strength=ui.firing ? .92 : ui.active ? .65 : pot*.46;
- hose(c,518,511,x-8,base-92,66,flow,strength,reduce?-1:ui.travel);
+ hose(c,518,511,x-8,base-92,66,flow,strength,reduce?-1:ui.travel,false,x-18);
  intake(c,462,462,387,ink,reduce?-1:ui.intake,ui.intake>=0?.9:.14);
  const locked=!ui.holdEnabled&&ui.charge!=='SPIT',spit=ui.charge==='SPIT',grey='#8fa0a2';
  const beat=reduce||!rhythm?.heart&&!rhythm?.bass?.15:clamp(Math.max(rhythm.heart??0,(rhythm.bass??0)*.9));
  crown(c,x,y,w,ui.urgent?tint[owner]??ink:flow,reduce?.3:rhythm?.rowPulse??beat);
  handles(c,196,ink,reduce?.4:beat);
  handles(c,1404,tint[owner]??ui.threatInk??mint,reduce?.4:beat);
+ if(circ(s)){
+  const threat=ui.threatInk??mint;
+  bezel(c,113,271,184,ink,ui.ready?1:beat*.65);
+  bezel(c,1321,271,184,threat,ui.urgent?signal:beat*.65);
+  bezel(c,1323,704,158,threat,ui.urgent?signal:beat*.45);
+ }
  supply(c,462,ink,(rhythm?.turn??0)+(reduce||ui.intake<0?0:ui.intake*Math.PI*2),pot);
  text(c,heldName,462,346,178,22,locked||spit?grey:heldName==='EMPTY'?'#9bb8bb':ink);
+ c.save();
+ if(!reduce&&(ui.denied||spit))rattle(c,t,9,.55+.45*pulse);
  bath(c,462,387,140,137,assist,pot,t,ui.ready||ui.firing,ui.goal,splash*.55+(rhythm?.friendly?bass*.45:0));
+ c.restore();
  shelf(c,462,533);pool(c,462,536,150,ink,pot);
  text(c,focus,462,566,165,24,spit?'#ff7052':locked?'#d9a26a':focus==='NO ASSIST'?'#9bb8bb':ink);
  charge(c,462,609,ui,t,reduce,ink);
- const ready=/^(C · ARM|DROP TO FIRE)$/.test(instruction),stop=locked||instruction==='STOPPED';
+ const ready=instruction.endsWith(' · ARM')||instruction==='DROP TO FIRE',stop=locked||instruction==='STOPPED';
  text(c,instruction,462,652,165,22,spit?'#ff7052':denied||instruction==='LAND FIRST'?'#ff996d':stop?grey:ready?'#b4f875':instruction==='DROP +1'?ink:cream);
  if(ui.active)text(c,ui.timer,462,686,165,21,ui.activeColor);
  // Keep inactive ports in the same physical positions without lit labels.
@@ -384,13 +519,14 @@ export function drawInjectors(c,s,f,ui,reduce,dither=98){
   const color=slot?tint[slot.id]:'#687778';
   const power=!slot ? .02 : slot.live ? .89 : slot.urgent ? pulse : slot.amount*.48;
   intake(c,1138,xx,yy,color,!reduce&&slot?.amount>0?(t*.8+i*.23)%1:-1,slot?.amount>0?.46:.05);
-  hose(c,xx,yy+86,right+9,yy+30+col*56,62+col*34,color,power,reduce?-1:slot?.travel??-1);
+  hose(c,xx,yy+86,right+9,yy+30+col*56,62+col*34,color,power,reduce?-1:slot?.travel??-1,false,right+19);
  }
  for(let i=0;i<4;i++){
   const slot=slots[i],xx=1090+i%2*98,yy=382+(i>>1)*185;
   const color=slot?tint[slot.id]:'#687778';
   if(slot)text(c,slot.label,xx,yy-36,89,20,color);
   c.save();
+  if(!reduce&&slot?.urgent)rattle(c,t,i,.55+.45*pulse);
   if(!slot){
    c.fillStyle='#060d11';c.beginPath();c.roundRect(xx-42,yy,84,91,10);c.fill();
    c.globalAlpha=.67;

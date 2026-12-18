@@ -5,16 +5,21 @@ const key='monstacka.player.v1';
 export const defaults={
   das:110,arr:0,lock:250,master:76,music:38,effects:76,ambient:48,voices:80,dither:98,
   reduce:false,contrast:false,fullscreen:false,nickname:'Player',
-  controls:{left:'ArrowLeft',right:'ArrowRight',soft:'ArrowDown',drop:'Space',cw:'ArrowUp',ccw:'KeyZ',flip:'KeyA',hold:'KeyC',pause:'Escape',retry:'KeyR'},
-  pad:{left:14,right:15,soft:13,drop:12,cw:0,ccw:1,flip:3,hold:4,pause:9,retry:8},
+  controls:{left:'ArrowLeft',right:'ArrowRight',soft:'ArrowDown',drop:'Space',cw:'ArrowUp',ccw:'KeyZ',flip:'KeyA',hold:'KeyC',pause:'Escape',retry:'KeyR',reserve1:'Digit1',reserve2:'Digit2'},
+  pad:{left:14,right:15,soft:13,drop:12,cw:0,ccw:1,flip:3,hold:4,pause:9,retry:8,reserve1:5,reserve2:2},
   options:{mode:'campaign',assists:true,feedback:'show',size:0}
 };
 export const modes=['campaign','sprint','endless','training'];
 export const actions=Object.keys(defaults.controls).filter(a=>a!=='pause'&&a!=='retry');
 const int=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
 const validConfig=c=>c&&modes.includes(c.mode)&&int(c.room,0,missions.length-1)&&int(c.size,0,sizes.length-1)&&int(c.seed,0,4294967295)&&typeof c.assists==='boolean'&&['off','show','redo'].includes(c.feedback)&&int(c.das,40,300)&&int(c.arr,0,80)&&int(c.lock,100,600);
+function validRules(c){
+  if(!validConfig(c)||c.lab!==undefined||c.quiet!==undefined)return false;
+  if(c.circulation===undefined)return true;
+  return c.circulation===true&&c.mode==='campaign'&&c.size===3&&c.assists&&int(c.unlocked,0,127);
+}
 export function validReplay(data){
-  if(!data||data.version!==1||!validConfig(data.config)||!int(data.ticks,0,120*86400)||!Array.isArray(data.inputs)||!/^\w{8}$/.test(data.hash))return false;
+  if(!data||!validRules(data.config)||data.version!==(data.config.circulation?2:1)||!int(data.ticks,0,120*86400)||!Array.isArray(data.inputs)||!/^[a-f0-9]{8}$/.test(data.hash))return false;
   let last=0;
   for(const row of data.inputs){
     if(!Array.isArray(row)||!int(row[0],last+1,data.ticks)||row.length<2||row.length>65)return false;
@@ -23,7 +28,7 @@ export function validReplay(data){
   }
   return true;
 }
-export function tape(s,inputs){return {version:1,config:s.config,ticks:s.tick,inputs,hash:digest(s)}}
+export function tape(s,inputs){return {version:s.config.circulation?2:1,config:s.config,ticks:s.tick,inputs,hash:digest(s)}}
 export function fresh(){return {version:1,settings:structuredClone(defaults),progress:{completed:[],best:{},finished:false},runs:{},records:[],stats:{plays:0,drops:0,lines:0,wins:0,bestCombo:0},lastReplay:null}}
 function parse(raw){
   if(!raw)return null;
@@ -32,7 +37,14 @@ function parse(raw){
   if(!p.progress.completed.every((v,i)=>v===i&&i<missions.length))return null;
   for(const [mode,run] of Object.entries(p.runs)){
     const s=run?.state;
-    if(!s||!validConfig(s.config)||mode!==s.config.mode||s.status!=='playing'||!s.piece||!Array.isArray(s.cells)||!Array.isArray(run.inputs)||digest(s)!==run.hash)return null;
+    if(!s||!validRules(s.config)||mode!==s.config.mode||s.status!=='playing'||!s.piece||!Array.isArray(s.cells)||!Array.isArray(run.inputs)||digest(s)!==run.hash)return null;
+  }
+  for(const group of ['controls','pad']){
+    const map=p.settings[group];
+    for(const action of ['reserve1','reserve2']){
+      const value=defaults[group][action];
+      if(!(action in map))map[action]=Object.values(map).includes(value)?(group==='pad'?-1:''):value;
+    }
   }
   return p;
 }
@@ -54,7 +66,7 @@ export function persist(storage,p,warning){
 }
 // Keep an immutable checkpoint. Never serialize a half-advanced engine state.
 export function checkpoint(profile,s,inputs){
-  if(!s.tick||s.status!=='playing')return;
+  if(s.status!=='playing')return;
   const {mode}=s.config;
   const run={config:s.config,time:s.time,lines:s.lines,score:s.score,state:structuredClone(s),inputs:inputs.slice(),hash:digest(s)};
   delete profile.runs[mode];profile.runs={[mode]:run,...profile.runs};

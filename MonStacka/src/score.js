@@ -1,4 +1,4 @@
-import {gravity, active} from './engine.js';
+import {gravity, active, circ} from './engine.js';
 import {missions} from './content.js';
 import tracks from './tracks.json' with {type:'json'};
 
@@ -8,7 +8,6 @@ import tracks from './tracks.json' with {type:'json'};
 const LOOK=.105,TICK=25,IDLE=700,STEP=16;
 const MAJ=[0,4,7],MIN=[0,3,7];
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
-const hz=m=>440*Math.pow(2,(m-69)/12);
 
 // key: lead tonic midi (motif semitone 12 = one octave above); prog: [root semitone, triad] per bar, bars 0/2 are tonic.
 // bass: [step, octave]; kick/snare: steps; hat: step spacing.
@@ -34,6 +33,7 @@ const SONGS=[
 for(const song of SONGS) song.prog=song.prog.map(([r,q])=>({r,tones:q.map(i=>r+i)}));
 export function createScore(ctx,dest,opts={}){
  const reduced=opts.reduce||(()=>false);
+ const hz=m=>440*Math.pow(2,(m-69)/12)*(session&&circ(session)&&deck?.rate?deck.rate:1);
   // 1 s of white noise for percussion and splats
  const nb=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate),nd=nb.getChannelData(0);
  for(let i=0;i<nd.length;i++)nd[i]=Math.random()*2-1;
@@ -108,8 +108,12 @@ export function createScore(ctx,dest,opts={}){
   // Fold extreme tempos by octaves so Sedate and fast gravity don't turn
   // the entire record into a drone or a chipmunk voice. Keep the same grid.
   let rate=deck.sourceBeat/beat;
+  // Fold the dry clock only. Otherwise a slow spell can jump up an octave.
+  const stretch=circ(session)&&active(session)===1?1.6:1;
+  rate*=stretch;
   while(rate<.68)rate*=2;
   while(rate>1.36)rate/=2;
+  rate/=stretch;
   if(rate!==deck.rate){
    deck.src.playbackRate.setValueAtTime(rate,t);
    deck.rate=rate;
@@ -424,9 +428,11 @@ export function createScore(ctx,dest,opts={}){
    // Keep the groove playable, using exact octave subdivisions of gravity.
    // A speed change rescales only unscheduled time, not the phrase index.
    const oldBeat=beat;
-   beat=row;
+   const stretch=circ(s)&&active(s)===1?1.6:1;
+   beat=row/stretch;
    while(beat<.30)beat*=2;
    while(beat>1.5)beat/=2;
+   beat*=stretch;
    if(!start&&!deck)next=t+Math.max(0,next-t)*beat/oldBeat;
    nextRow=deadline;
    if(start){

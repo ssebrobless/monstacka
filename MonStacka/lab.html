@@ -36,6 +36,12 @@
   <div class="tabs" role="group" aria-label="Tools"><button data-tab="abilities" aria-pressed="true">Abilities</button><button data-tab="board">Board</button><button data-tab="balance">Balance</button></div>
   <div class="scroll">
    <section id="abilities">
+    <label class="row">Circulation prototype<input id="circuit" type="checkbox" checked></label>
+    <div id="circuitTools">
+     <div class="duo"><button class="friend" id="protect">Guard Break</button><button class="enemy" id="probe">Test hit</button><button id="creation">5.3 · Creation</button></div>
+     <p id="reserveInfo"></p>
+     <p>Press <kbd>1</kbd> or <kbd>2</kbd> to store, withdraw or swap a primed dose. Land to fire. Turn off the prototype for original rules.</p>
+    </div>
     <h2>Closed circulation</h2>
     <div class="legend"><strong>Left · Hold</strong><strong>Right · Threats</strong><span>Retrieve and land to light one section from below.</span><span>Lights descend as danger builds. The arrow marks the priority vial.</span></div>
     <h2>Guided tests</h2>
@@ -57,6 +63,12 @@
     <button id="prime">Prepare next Hold</button>
     <p id="holdHelp"></p>
     <p class="credits"><a href="./credits.html#equipment" target="_blank" rel="noopener">Equipment sources and credits</a></p>
+    <details class="credits"><summary>Circulation sources</summary>
+     <p><a href="https://commons.wikimedia.org/wiki/File:ERGO30inox.jpg">ERGO30inox · Convoyeur - conveyor</a>. Masked, rectified and graded <a href="./lab-media/return.webp">end roller</a> under <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>
+     <p>Living seams: masked, dithered frames from <a href="https://www.pexels.com/video/close-up-footage-of-underwater-corals-5548083/">underwater corals · Pexels</a>.</p>
+     <p>Resized, masked, graded and dithered <a href="https://commons.wikimedia.org/wiki/File:Syringe_infusion_pump.jpg">syringe pump by Shyamal</a> · <a href="./lab-media/driver.webp">adaptation</a> under <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>
+     <p>Adapted Pexels frames: <a href="https://www.pexels.com/video/an-empty-conveyor-belt-in-operation-3695996/">conveyor</a> and <a href="https://www.pexels.com/video/close-up-video-of-a-pressure-gauge-5571842/">gauge</a>. Water and vent: <a href="https://mixkit.co/free-sound-effects/bubble/">Mixkit</a> 3018 and 1155, filtered and mixed with static.</p>
+    </details>
    </section>
    <section id="board" hidden>
     <h2>Chamber size</h2><select id="size" aria-label="Board dimensions"></select><p>Changing dimensions restarts the room.</p>
@@ -67,13 +79,13 @@
     <h2>Board setups</h2>
     <div class="setups" id="setups"><button value="empty">Empty</button><button value="low">Low stack</button><button value="half">Half full</button><button value="high">Danger zone</button><button value="broken">Torn pieces</button><button value="gap">Line clear</button></div>
     <p>Replaces the pile and pauses for inspection. For a line clear, drop the cyan piece into the gap.</p>
-    <button id="waste">Add waste tissue</button><p>Provides targets for Digest or Guard Break.</p>
+    <button id="waste">Add waste tissue</button><p>Provides targets for Digest. Original rules also let Guard Break consume waste.</p>
     <hr><label class="row">Reduced motion<input type="checkbox" id="reduce"></label><label class="row">Higher contrast<input type="checkbox" id="contrast"></label>
     <label class="row" for="dither">Dithering <output id="amount"></output></label><input id="dither" type="range" min="0" max="100">
    </section>
    <section id="balance" hidden>
     <h2>Room rules</h2><div class="group" id="preset"><button value="original" aria-pressed="true">Original</button><button value="revised">Revised finale</button></div>
-    <p>Revised jumps to 5.3 with Hold enabled, two previews, slower gravity and a longer deadline.</p>
+    <p>Both comparison presets disable circulation. Revised jumps to 5.3 with Hold, two previews, slower gravity and a longer deadline.</p>
     <form id="tuning">
      <label class="row">Gravity · seconds / row<input id="gravity" type="number" min="0.05" max="3" step="0.01" required></label>
      <label class="row">Lock delay · seconds<input id="lock" type="number" min="0.05" max="2" step="0.01" required></label>
@@ -86,7 +98,7 @@
     <hr><h2>Hold experiments</h2>
     <label class="row">Placements to trigger<select id="threshold"><option>3</option><option>2</option></select></label>
     <label class="row">No valid target<select id="policy"><option value="store">Store effect</option><option value="preserve">Keep charge</option></select></label>
-    <p>Try an empty board, trigger Digest, then add waste. A stored effect waits for a target. Keeping charge lets you choose your next assist.</p>
+    <p>Circulation keeps the charge when there is no target. Switch it off to try automatic storage instead.</p>
     <p>Changing these rules restarts the room.</p>
    </section>
   </div>

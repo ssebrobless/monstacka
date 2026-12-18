@@ -1,5 +1,5 @@
 import {missions,names,parts} from './content.js';
-import {ABILITIES,active,chargeNeed,guardInterval,holdEnabled,knownAssist,meal,claimMax} from './engine.js';
+import {ABILITIES,active,chargeNeed,guardInterval,holdEnabled,knownAssist,meal,claimMax,readyDose,circ,finale,roomRules} from './engine.js';
 import {drawInjectors,loadInjectors,tint} from './injectors.js';
 import {drawBeacon,loadBeacon} from './beacon.js';
 
@@ -20,6 +20,12 @@ function threat(s,id,age,scheduled){
   case 4:live=s.vision>s.time;span=12;seconds=s.visionAt-s.time;break;
   case 5:live=s.claims.length>0;span=10;if(s.claims.length<claimMax(s))seconds=s.claimAt-s.time;break;
   case 6:live=s.guard.length>0;span=guardInterval(s);seconds=span-s.guardElapsed;break;
+ }
+ if(finale(s)){
+  const imminent=s.incoming===id;
+  const score=imminent?30:age<1?20:live?10:0;
+  const status=imminent?s.untilStrike?`${s.untilStrike} LEFT`:'NOW':age<.85?'FIRE':live?'LIVE':'IDLE';
+  return {id,score,imminent,urgent:imminent||age<1,live,status,steps:1,amount:imminent?1-s.untilStrike/6:live?1:0,label:`${id+1} ${tags[id]}`,travel:age/.8};
  }
  if(!scheduled)seconds=Infinity;
  if(Number.isFinite(seconds))amount=1-seconds/span;
@@ -93,8 +99,8 @@ export function createCues(){
   }
   if(e.type==='relief'&&e.id===6)relieved=t;
  }
- function readout(s){
-  const t=s.time,spec=missions[s.config.room],a=active(s);
+ function readout(s,controls){
+  const t=s.time,spec=roomRules(s.config)??missions[s.config.room],a=active(s);
   if(previous===1&&a<0&&s.spit<=t)ended=t+1.4;
   previous=a;
   let focus=null,alarm=null,nextMask=0;
@@ -114,7 +120,7 @@ export function createCues(){
   for(const slot of slots){
    if(!slot)continue;
    if(!focus||slot.score>focus.score)focus=slot;
-   if(slot.imminent&&slot.id!==6){
+   if(slot.imminent&&(slot.id!==6||finale(s))){
     const bit=1<<slot.id;nextMask|=bit;
     if(!(announced&bit))alarm=slot.id;
    }
@@ -149,6 +155,29 @@ export function createCues(){
   liveMask=mask;
   ui={...assistPanel(s,shot,dose,denied,swapped,ended),floor:Number(spec.id[0]),slots,owner,right,response:action,alarm,warning,urgent:!!focus?.urgent,
    activeColor:tint[a],timer:a<0?'':`${ABILITIES[a]} ${Math.ceil(s.activeEnd-t)}s`,waves,ended:waveEnded};
+  if(circ(s)){
+   ui.dose=readyDose(s);
+   if(s.prepared>=0&&s.spit<=t){
+    ui.leftTitle='Reserve';ui.assist=s.prepared;ui.ready=true;
+    ui.focus=ABILITIES[s.prepared];ui.instruction='DROP TO FIRE';
+    ui.left=[ui.focus,'ON LANDING'];ui.firing=false;ui.travel=-1;ui.amount=1;
+   }else if(ui.assist===6&&ui.left[1]==='BREAK WASTE')ui.left=['GUARD BREAK','BLOCK ONE HIT'];
+   if(ui.firing&&ui.assist===6){
+    ui.left=['GUARD BREAK',s.shield?'PROTECTED':'GUARDED'];
+    ui.charge=s.shield?'SHIELD ON':'GUARDED';
+   }
+   if(s.shield&&focus?.imminent&&![0,4].includes(owner))ui.response=['GUARD READY','KEEP STACKING'];
+   if(finale(s)&&!focus?.score){
+    ui.response=['BUILD A LINE',`${s.untilStrike} TO STRIKE`];
+    ui.right=['CREATION',s.score>=spec.hp*.7?'COLLAPSE':s.score>=spec.hp*.3?'REJECTION':'RESISTANCE'];
+    ui.owner=-1;ui.priority=null;
+   }
+  }
+  if(controls&&controls.hold!=='KeyC'){
+   const hold=controls.hold.replace(/^(Key|Digit|Arrow)/,'').toUpperCase();
+   ui.instruction=ui.instruction.replace(/^C ·/,hold+' ·');
+   if(ui.left[2]==='C · SWAP BACK')ui.left[2]=hold+' · SWAP BACK';
+  }
   ui.ink=tint[ui.assist]??'#a6f6df';
   ui.threatInk=tint[owner]??'#b2cbc9';
   ui.priority=focus;
@@ -183,7 +212,7 @@ export function createCues(){
    }
   }
   if(t-relieved<.7){c.globalAlpha=1-(t-relieved)/.7;c.fillStyle=tint[6];c.fillRect(x,edge-5,w,5);c.globalAlpha=1}
-  if(s.fromHold||a===1||ui.swapPulse){
+  if(!circ(s)&&(s.fromHold||a===1||ui.swapPulse)){
    const p=s.piece,col=tint[a===1?1:p.id];
    c.strokeStyle=col;c.lineWidth=2;
    for(const [i,j] of parts[p.id][p.rot].cells){

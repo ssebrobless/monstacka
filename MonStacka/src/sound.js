@@ -346,7 +346,7 @@ export function createSound(initial={}){
       if((e.type==='assist'||e.type==='released')&&[3,5,6].includes(e.id))accents|=1<<e.id;
       if(e.type==='attack'&&e.id===3)accents|=128;
       if(e.type==='clear')cleared=Math.max(cleared,e.count);
-      if(ready()&&ctx.state==='running'&&(e.type==='attack'||e.type==='assist'||e.type==='released')&&gate('beacon',850)){
+      if(playEffect&&ready()&&ctx.state==='running'&&(e.type==='attack'||e.type==='assist'||e.type==='released')&&gate('beacon',850)){
         const attack=e.type==='attack';
         tone('triangle',attack?760:465,attack?480:700,.115,.058,.11);
         tone('sine',attack?570:700,attack?420:930,.095,.045,.235);

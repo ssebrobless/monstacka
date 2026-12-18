@@ -3,6 +3,31 @@ import assert from 'node:assert/strict';
 import {create,step,digest} from '../src/engine.js';
 import {fresh,load,persist,checkpoint,record,tape,validReplay} from '../src/profile.js';
 
+test('a new campaign starts with a resumable board and versioned reserve inputs',()=>{
+ const storage=disk(),profile=fresh();
+ const s=create({mode:'campaign',size:3,room:12,circulation:true,unlocked:127,assists:true,seed:42});
+ checkpoint(profile,s,[]);persist(storage,profile,assert.fail);
+ const restored=load(storage,assert.fail).runs.campaign.state;
+ assert.equal(digest(restored),digest(s));
+ const actions=['hold','drop','hold','drop','reserve1','reserve2'];
+ const inputs=actions.map((a,i)=>[i+1,a]);
+ for(const a of actions)step(s,[a]);
+ const data=JSON.parse(JSON.stringify(tape(s,inputs)));
+ assert.ok(validReplay(data));
+ const other=create(data.config);
+ for(const [,a] of data.inputs)step(other,[a]);
+ assert.equal(digest(other),data.hash);
+ assert.ok(!validReplay({...data,version:1}));
+ assert.ok(!validReplay({...data,config:{...data.config,lab:{threshold:2}}}));
+});
+test('old profiles gain available reserve keys without taking a custom binding',()=>{
+ const storage=disk(),p=fresh();
+ delete p.settings.controls.reserve1;delete p.settings.controls.reserve2;
+ p.settings.controls.left='Digit1';
+ persist(storage,p,assert.fail);
+ const {controls}=load(storage,assert.fail).settings;
+ assert.equal(controls.left,'Digit1');assert.equal(controls.reserve1,'');assert.equal(controls.reserve2,'Digit2');
+});
 function disk(){
  const data=new Map();return {getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
 }

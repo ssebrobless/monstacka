@@ -10,60 +10,100 @@ export function unlocks(room){
 export const arrivals=room=>missions[room].enemies.filter(id=>introductions[id]===room);
 const demonstrations=[
  ['Adrenaline Rush','Watch the floor. Rush wakes the pressure pump.','The boost can raise the floor. Keep the stack low.','Alert boosts line points by half while the stack is at the danger line.'],
- ['Sedating Spit','Look at your two charge lights. Spit drains them.','Hold a line clear in reserve to wash the spit away.','Sedate slows the next fall and gives you longer to lock.'],
+ ['Sedating Spit','Look at your two charge lights. Spit drains them.','Clear a line to wash the spit away.','Sedate slows the next fall and gives you longer to lock.'],
  ['Calculated Prediction','A fifth rotation marks your piece. Try one more turn.','The mark cuts line points. Stop at four turns per piece.','Calculation reveals two extra pieces in the gold slots.'],
  ['Insatiable Hunger','Watch the highest monster. Hunger eats a whole piece.','The top monster is gone. Plan around the gap.','Digest eats up to eight waste cells, even without a line clear.'],
  ['Vision Loss','Watch the pile as the lights dim.','Use the outlines to land while the colors fade.','Echo Guide restores a bright landing outline.'],
  ['Resilient Cells','Watch the bottom center. A claimed monster can block a clear.','Clear another row to free the marked monster.','Stitch seals a buried hole. Look for the new patch.'],
- ['Guard Pressure','Watch the bottom of the chamber. The floor will lift.','Drop the long piece into the gap to vent the raised floor.','Guard Break removes up to six waste cells. It is separate from venting the floor.']
+ ['Guard Pressure','Watch the bottom of the chamber. The floor will lift.','Drop the long piece into the gap to vent the raised floor.','Guard Break vents one raised row and arms a shield for the next hit.']
 ];
-export function lesson(id,size){
+// Which reserve button teaches the dose bank: Muwerde (chapter 2) opens the first, Echo Guide (chapter 3) the second.
+export const reserveLessons={2:'reserve1',4:'reserve2'};
+export function lesson(id,size,{basics=false}={}){
  const [enemy,watch,react,result]=demonstrations[id];
- const config={mode:'campaign',room:introductions[id],size,seed:617,assists:true};
+ const config={mode:'campaign',room:introductions[id],size,seed:617,assists:true,circulation:true};
+ const bank=reserveLessons[id],slot=bank&&bank.slice(-1),guard=id===6;
  let state,phase=0,remaining=0;
  function board(kind){
   state=create(config);populate(state,kind);
   state.piece.y=1;
  }
- board(id===6||id===1||id===5?'gap':'low');
- if(id===1)state.charge=2;
- if(id===2){state.turns=4;state.piece={id:2,x:3,y:2,rot:0}}
- const stages=[
-  ['Enemy · '+enemy,watch,id===2?'cw':'next','Trigger attack'],
-  ['Enemy · '+enemy,react,'drop','Land the piece'],
-  ['Your turn',`Now try ${names[id]} on your side. Two lights are already charged.`,'next','Take the free piece'],
-  ['Friendly · '+ABILITIES[id],`Store ${names[id]} in Hold. Watch the left monitor.`,'hold','Store'],
-  ['Hold · Stored','Place the replacement to unlock Hold again.','drop','Place replacement'],
-  ['Hold · Swap back',`Retrieve ${names[id]} from the left screen.`,'hold','Retrieve'],
-  ['Hold · One lamp left','Land the retrieved monster to light the last lamp and fire its assist.','drop','Fire assist'],
-  [ABILITIES[id]+' · Fired',result+(id===6?' Meet each enemy to unlock its assist.':''),'next','Continue']
- ];
+ // The authored first board of each demonstration.
+ function setup(){
+  board(id===6||id===1||id===5?'gap':'low');
+  if(id===1)state.charge=2;
+  if(id===2){state.turns=4;state.piece={id:2,x:3,y:2,rot:0}}
+ }
+ setup();
+ if(basics)board('low');
+ const S=(kind,side,title,body,action,label,wait=Math.round(HZ*.35),also)=>({kind,side,title,body,action,label,wait,also});
+ const stages=[];
+ if(basics)stages.push(
+  S('basic','enemy','Controls · Move','Slide the piece sideways.','right','Move',undefined,'left'),
+  S('basic','enemy','Controls · Rotate','Turn it a quarter turn.','cw','Rotate'),
+  S('setup','enemy','Controls · Drop','Hard drop locks the piece at once. The lesson then resets the board.','drop','Drop')
+ );
+ stages.push(
+  S('enemy','enemy','Enemy · '+enemy,watch,id===2?'cw':'next','Trigger attack',HZ),
+  S('react','enemy','Enemy · '+enemy,react,'drop','Land the piece'),
+  S('turn','friend','Your turn',`Now try ${names[id]} on your side. Two lights are already charged.`,'next','Take the free piece'),
+  S('step','friend','Friendly · '+ABILITIES[id],`Store ${names[id]} in Hold. Watch the specimen jar on the left.`,'hold','Store'),
+  S('step','friend','Hold · Stored','Place the replacement to unlock Hold again.','drop','Place replacement'),
+  S('step','friend','Hold · Swap back',`Retrieve ${names[id]} from the jar. Its outline will light up.`,'hold','Retrieve')
+ );
+ if(bank)stages.push(
+  S('step','friend',`Reserve ${slot} · Store`,`${names[id]} is fully charged. Bank its dose in Reserve ${slot} instead of spending it.`,bank,'Store dose'),
+  S('step','friend',`Reserve ${slot} · Banked`,'The piece lands as an ordinary piece. The dose stays banked.','drop','Land the piece'),
+  S('step','friend',`Reserve ${slot} · Withdraw`,`Take the dose back out. It fires when this piece lands.`,bank,'Withdraw dose'),
+  S('step','friend',ABILITIES[id]+' · Withdrawn','Land the piece to fire the banked assist.','drop','Fire assist',2*HZ)
+ );else stages.push(
+  S('step','friend','Hold · One lamp left','Land the retrieved monster to light the last lamp and fire its assist.','drop','Fire assist',guard?HZ:2*HZ)
+ );
+ if(guard)stages.push(
+  S('strike','friend','Guard Break · Armed','The raised row is vented and the shield is armed. Now the enemy strikes again.','next','Trigger attack',HZ),
+  S('final','friend','Guard Break · Blocked','The shield took the hit and the floor stayed down. Meet each enemy to unlock its assist.','next','Continue')
+ );
+ else stages.push(S('final','friend',ABILITIES[id]+' · Fired',result,'next','Continue'));
  function advance(action){
-  if(action!==stages[phase][2])return [];
+  const st=stages[phase];
+  if(action!==st.action&&action!==st.also)return [];
   let events=[];
-  if(phase===0&&id!==2){
-   events=fireEnemy(state,id);
-   if(id===0){
-    state.guardElapsed=guardInterval(state);
-    events.push(...step(state));
-   }
+  switch(st.kind){
+   case 'basic':events=step(state,[action]);break;
+   case 'setup':events=step(state,[action]);setup();break;
+   case 'enemy':
+    if(id===2)events=step(state,[action]);
+    else{
+     events=fireEnemy(state,id);
+     if(id===0){
+      state.guardElapsed=guardInterval(state);
+      events.push(...step(state));
+     }
+    }
+    break;
+   case 'strike':events=fireEnemy(state,id);break;
+   case 'turn':
+    board(id===3?'waste':id===5?'broken':id===0?'high':'low');
+    // Alert needs a danger-height shoulder, but leave the four-cell bar
+    // a landing well even on the shortest board.
+    if(id===0)state.cells=state.cells.filter(cell=>Math.abs(cell.x-state.cols/2)>2||cell.y>=state.rows-4);
+    // Guard Break needs one raised row for the assist to vent.
+    if(guard)fireEnemy(state,id);
+    state.piece={id,x:Math.floor((state.cols-parts[id][0].w)/2),y:1,rot:0};
+    state.queue[0]=id===4?2:4;state.charge=2;
+    events.push({type:'spawn',id});
+    break;
+   case 'final':break;
+   default:events=step(state,[action]);
   }
-  else if(phase===2){
-   board(id===3||id===6?'waste':id===5?'broken':id===0?'high':'low');
-   // Alert needs a danger-height shoulder, but leave the four-cell bar
-   // a landing well even on the shortest board.
-   if(id===0)state.cells=state.cells.filter(cell=>Math.abs(cell.x-state.cols/2)>2||cell.y>=state.rows-4);
-   state.piece={id,x:Math.floor((state.cols-parts[id][0].w)/2),y:1,rot:0};
-   state.queue[0]=id===4?2:4;state.charge=2;
-   events.push({type:'spawn',id});
-  }else if(action!=='next')events=step(state,[action]);
   phase++;
-  remaining=phase===1?HZ:phase===7?2*HZ:Math.round(HZ*.35);
+  remaining=st.wait;
   return events;
  }
  // Stop the simulation between prompts so reading slowly cannot cause a loss.
  function tick(){if(remaining>0){remaining--;return step(state)}return []}
  return {id,advance,tick,get state(){return state},get done(){return phase===stages.length},get phase(){return phase},
-  get prompt(){const [title,body,action,label]=stages[phase];return {title,body,action,label}}
+  get total(){return stages.length},get last(){return phase===stages.length-1},
+  get prompt(){const {title,body,action,label,side,also}=stages[phase];return {title,body,action,label,side,also}}
  };
 }

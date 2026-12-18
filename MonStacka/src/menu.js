@@ -1,18 +1,21 @@
 import './menu.css';
 import {missions,names,shapes,sizes} from './content.js';
+import {roomRules,reserveSlots} from './engine.js';
 
 // Parent supplies settings, progress, records, runs, config and stats as getters,
-// and start, resume, play, retry, home, hall, settingsChanged, audition,
-// exportReplay, importReplay, fullscreen and exit as actions.
+// and start, resume, play, retry, home, hall, settingsChanged, audition, practice,
+// confirmStart, cancelStart, exportReplay, importReplay, fullscreen and exit as actions.
 
-const PAGES=['home','campaign','brief','pause','results','settings','records','collection','credits','help','modes'];
-const TITLES={home:'MonStacka',campaign:'Rooms',brief:'Briefing',pause:'Paused',results:'Results',settings:'Settings',records:'Records',collection:'Collection',credits:'Credits',help:'How to play',modes:'Play'};
-const ACTIONS=[['left','Move left'],['right','Move right'],['soft','Soft drop'],['drop','Hard drop'],['cw','Rotate clockwise'],['ccw','Rotate counter-clockwise'],['flip','Flip 180°'],['hold','Hold'],['pause','Pause'],['retry','Retry']];
-const DEFAULT_KEYS={left:'ArrowLeft',right:'ArrowRight',soft:'ArrowDown',drop:'Space',cw:'ArrowUp',ccw:'KeyZ',flip:'KeyA',hold:'KeyC',pause:'Escape',retry:'KeyR'};
-const DEFAULT_PAD={left:14,right:15,soft:13,drop:12,cw:0,ccw:1,flip:3,hold:4,pause:9,retry:8};
+const PAGES=['home','campaign','brief','pause','results','settings','records','collection','credits','help','modes','replace'];
+const TITLES={home:'MonStacka',campaign:'Rooms',brief:'Briefing',pause:'Paused',results:'Results',settings:'Settings',records:'Records',collection:'Collection',credits:'Credits',help:'How to play',modes:'Other modes',replace:'Replace saved run'};
+const ACTIONS=[['left','Move left'],['right','Move right'],['soft','Soft drop'],['drop','Hard drop'],['cw','Rotate clockwise'],['ccw','Rotate counter-clockwise'],['flip','Flip 180°'],['hold','Hold'],['reserve1','Reserve 1'],['reserve2','Reserve 2'],['pause','Pause'],['retry','Retry']];
+const DEFAULT_KEYS={left:'ArrowLeft',right:'ArrowRight',soft:'ArrowDown',drop:'Space',cw:'ArrowUp',ccw:'KeyZ',flip:'KeyA',hold:'KeyC',reserve1:'Digit1',reserve2:'Digit2',pause:'Escape',retry:'KeyR'};
+const DEFAULT_PAD={left:14,right:15,soft:13,drop:12,cw:0,ccw:1,flip:3,hold:4,reserve1:5,reserve2:2,pause:9,retry:8};
+const CAMPAIGN_SIZE=3;
+const reservesFor=room=>reserveSlots({config:{mode:'campaign',circulation:true,room}});
 const PAD_NAMES=['A','B','X','Y','LB','RB','LT','RT','Back','Start','L-Stick','R-Stick','D-Pad Up','D-Pad Down','D-Pad Left','D-Pad Right','Home'];
 const MODES=[
- {id:'campaign',name:'Campaign',text:'Clear every room in order. Each room has its own score target, enemies and rules.'},
+ {id:'campaign',name:'Campaign',text:'Clear every room in order on a 12×22 board. Each room has a score target, its own enemies and no clock.'},
  {id:'endless',name:'Endless',text:'One board that never ends. Pressure climbs while you chase the highest score.'},
  {id:'sprint',name:'Sprint',text:'Clear 40 lines as fast as you can. Your time is your score.'},
  {id:'training',name:'Training',text:'Practice efficient placements. Each piece is removed after it locks.'}
@@ -66,7 +69,7 @@ function threatNotes(id,spec){
   case 3:return [`Sorrisol eats a monster at the top ${meal===1?'every time you clear a line':'every '+meal+' lines'}.`,'Keep the top of your stack expendable.'];
   case 4:return ['Your stack fades in and out. The falling piece stays visible.','Check the landing spot before you drop.'];
   case 5:return ['Pink tissue claims nearby monsters. Their lines can’t clear.','Clear a different line to free the oldest claim.'];
-  case 6:return [`A green row pushes your stack up ${Number.isInteger(guard)?'':'about '}every ${Math.round(guard)} seconds.`,'It sinks after 6 seconds. Clear a line to remove the oldest row sooner.'];
+  case 6:return [`A green row pushes your stack up ${Number.isInteger(guard)?'':'about '}every ${Math.round(guard)} seconds.`,'Clear a line to vent the oldest green row, or wait six seconds for it to sink.'];
  }
  return ['',''];
 }
@@ -103,17 +106,25 @@ export function createMenu(root,api={}){
  const panel=(cls,...k)=>el('section',{class:'mm-panel '+cls},...k);
  const head=(title,sub)=>el('header',{class:'mm-head'},el('h1',{text:title}),sub&&el('p',{text:sub}));
  const backBtn=(label='Back')=>btn(label,back,'quiet',{'data-back':''});
+ const clearedCount=pr=>Object.values(pr.rooms).filter(x=>x&&x.clears>0).length;
+ const configName=c=>{
+  if(c.mode==='campaign'&&missions[c.room]){const [w,h]=sizes[c.size]||sizes[0];return `Room ${missions[c.room].id} · ${missions[c.room].title} · ${w}×${h}`}
+  const [w,h]=sizes[c.size]||sizes[0];return `${(MODES.find(x=>x.id===c.mode)||{name:c.mode||'Run'}).name} · ${w}×${h}`;
+ };
+ const runName=r=>r.mode==='campaign'?`room ${missions[r.config?.room]?.id||''}`.trim():(MODES.find(x=>x.id===r.mode)?.name||r.mode).toLowerCase();
+ const startRoom=room=>{options().mode='campaign';call('start',{room,mode:'campaign',size:CAMPAIGN_SIZE,assists:true,feedback:options().feedback,circulation:true})};
 
  // ---------- navigation ----------
  function notify(){call('onNavigate',page,data)}
  function go(p,d={},push=true){
-  if(push&&page&&page!==p&&!['pause','results'].includes(p))stack.push({page,data});
+  if(push&&page&&page!==p)stack.push({page,data});
   show(p,d,true);
  }
  function back(){
   if(capture){stopCapture();return true}
   if(!page)return false;
   if(page==='home')return false;
+  if(page==='replace'){sfx('back');call('cancelStart');return true}
   const prev=stack.pop();
   sfx('back');
   if(prev)show(prev.page,prev.data,true);
@@ -124,65 +135,74 @@ export function createMenu(root,api={}){
 
  const pages={
   home(){
-   const pr=progress(),r=pr.resume,done=Object.values(pr.rooms).filter(x=>x&&x.clears>0).length;
+   const pr=progress(),done=clearedCount(pr),next=Math.min(pr.unlocked,missions.length)-1,nm=missions[next];
+   const camp=api.runs?.campaign?{...api.runs.campaign,mode:'campaign'}:null,resume=camp||pr.resume;
    const col=[];
-   if(r)col.push(btn(`Resume ${r.mode==='campaign'?'room '+(missions[r.config?.room]?.id||''):r.mode}`.trim(),()=>call('resume',r.mode),'primary',{'data-autofocus':''}));
-   col.push(btn(r?'New run':'Play',()=>go('modes'),r?'':'primary',!r&&{'data-autofocus':''}));
-   col.push(btn('Enter hall',()=>call('hall')),btn('Rooms',()=>go('campaign')),btn('Game modes',()=>go('modes')),btn('Records',()=>go('records')),btn('Collection',()=>go('collection')),btn('Settings',()=>go('settings')),btn('How to play',()=>go('help')),btn('Credits',()=>go('credits')),importControl(),btn('Exit',()=>call('exit'),'quiet'));
+   if(resume)col.push(btn(`Resume ${runName(resume)}`,()=>call('resume',resume.mode),'primary mm-lead',{'data-autofocus':''}));
+   const label=done>=missions.length?`Replay room ${nm.id}`:resume?`Start room ${nm.id}`:done?`Continue · room ${nm.id}`:'Begin campaign';
+   col.push(btn(label,()=>startRoom(next),resume?'mm-lead':'primary mm-lead',!resume&&{'data-autofocus':''}));
+   if(done===missions.length)col.push(btn('Watch ending',()=>call('startFilm'),'mm-lead'));
+   col.push(btn('Rooms',()=>go('campaign')),btn('Enter hall',()=>call('hall')),btn('Other modes',()=>go('modes')),btn('Records',()=>go('records')),btn('Collection',()=>go('collection')),btn('Settings',()=>go('settings')),btn('How to play',()=>go('help')),btn('Credits',()=>go('credits')),importControl(),btn('Exit',()=>call('exit'),'quiet'));
    return el('div',{class:'mm-home'},
     el('div',{class:'mm-logo'},el('img',{src:'./assets/logo.png',alt:'MonStacka'}),el('p',{text:'Stack the monsters before they stack you.'})),
     panel('mm-menu',...col),
-    el('p',{class:'mm-foot',text:`${done} of ${missions.length} rooms cleared · Enter the hall to walk between rooms`}));
+    el('p',{class:'mm-foot',text:done>=missions.length?`All ${missions.length} rooms cleared`:`${done} of ${missions.length} rooms cleared · Next: ${nm.id} ${nm.title}`}));
   },
   campaign(){
-   const pr=progress(),floors=[...new Set(missions.map(floorOf))];
+   const pr=progress(),floors=[...new Set(missions.map(floorOf))],done=clearedCount(pr);
    const grid=el('div',{class:'mm-floors'});
-   let first=null;
    floors.forEach(f=>{
-    const row=el('div',{class:'mm-floor'},el('h2',{text:`Floor ${f}`}));
+    const slots=reservesFor(missions.findIndex(m=>floorOf(m)===f));
+    const row=el('div',{class:'mm-floor'},el('h2',{},`Chapter ${f}`,el('small',{text:slots?`${slots} reserve ${slots>1?'slots':'slot'}`:'No reserves yet'})));
     const cells=el('div',{class:'mm-rooms'});
     missions.forEach((m,i)=>{
      if(floorOf(m)!==f)return;
-     const rec=pr.rooms[i],locked=i>=pr.unlocked,cleared=rec&&rec.clears>0;
-     const b=el('button',{type:'button',class:'mm-room'+(locked?' locked':'')+(cleared?' cleared':''),'aria-disabled':locked,
+     const rec=pr.rooms[i],locked=i>=pr.unlocked,cleared=rec&&rec.clears>0,isNext=i===pr.unlocked-1;
+     const b=el('button',{type:'button',class:'mm-room'+(locked?' locked':'')+(cleared?' cleared':'')+(isNext?' next':''),'aria-disabled':locked,
       'aria-label':`Room ${m.id}, ${m.title}. ${locked?'Locked':cleared?'Cleared, best '+num(rec.score):'Open'}`,
-      onclick:()=>{if(locked){sfx('error');return}sfx('select');options().mode='campaign';call('start',{room:i,mode:'campaign',size:options().size,assists:true,feedback:options().feedback})}},
+      onclick:()=>{if(locked){sfx('error');return}sfx('select');startRoom(i)}},
       el('b',{text:m.id}),el('span',{text:locked?'Locked':m.title}),
-      el('small',{text:locked?'Clear the previous room':cleared?`Best ${num(rec.score)}`:`Target ${num(m.hp)}`}),
-      el('span',{class:'mm-tag',text:locked?'🔒':cleared?'Replay':i===pr.unlocked-1?'Next':''}));
-     if(!locked&&(i===pr.unlocked-1||!first))first=b;
-     if(!locked&&i===pr.unlocked-1)b.setAttribute('data-autofocus','');
+      el('small',{text:locked?'Clear the previous room':cleared?`Best ${num(rec.score)} · target ${num(m.hp)}`:`Target ${num(m.hp)}`}),
+      el('span',{class:'mm-tag',text:locked?'Locked':cleared?'Replay':isNext?'Next':''}));
+     if(isNext)b.setAttribute('data-autofocus','');
      cells.append(b);
     });
     row.append(cells);grid.append(row);
    });
-   const done=Object.values(pr.rooms).filter(x=>x&&x.clears>0).length;
-   return panel('mm-wide',head('Rooms',`${done} of ${missions.length} cleared · ${Math.min(pr.unlocked,missions.length)} open`),
-    el('div',{class:'mm-size-choice'},el('span',{text:'Board size'}),el('div',{class:'mm-seg',role:'group','aria-label':'Board size'},
-     sizes.map(([w,h],i)=>btn(`${w}×${h}`,()=>{options().size=i;saveOptions();render()},options().size===i?'on':'',{'aria-pressed':options().size===i})))),
+   return panel('mm-wide',head('Rooms',`${done} of ${missions.length} cleared · ${Math.min(pr.unlocked,missions.length)} open · 12×22 board, no clock, Hold always on`),
     grid,el('footer',{class:'mm-actions'},backBtn()));
   },
   brief(){
-   const config=data.config||api.config||data,mode=config.mode||'campaign',m=missions[config.room??0]||missions[0],size=config.size??options().size,[c,r]=sizes[size]||sizes[0];
-   const campaign=mode==='campaign';
+   const config=data.config||api.config||data,mode=config.mode||'campaign',campaign=mode==='campaign';
+   const m=campaign?(roomRules(config)||missions[config.room??0]||missions[0]):null,circ=campaign&&!!config.circulation;
+   const size=config.size??options().size,[c,r]=sizes[size]||sizes[0];
    const info=MODES.find(x=>x.id===mode)||MODES[0];
    const threats=el('div',{class:'mm-threats'});
    if(campaign)for(const id of m.enemies){
     const [risk,resp]=threatNotes(id,m);
     threats.append(el('article',{class:'mm-threat',style:`--c:var(--m${id})`},el('img',{class:'mm-monster-art',src:`./assets/monster${id}.png`,alt:''}),el('div',{},el('h3',{},MONSTERS[id],el('em',{text:' · '+ATTACKS[id]})),el('p',{text:risk}),el('p',{class:'dim',text:resp}))));
    }
-   const rules=[];
+   const rules=[`Board ${c}×${r}.`];
    if(campaign){
-    if(!m.hold)rules.push('Hold is locked.');
+    if(!m.hold)rules.push('Hold is locked.');else if(circ)rules.push('Hold is always available.');
     rules.push(m.preview===1?'Only one piece is shown ahead.':`${m.preview} pieces shown ahead.`);
     if(m.mute)rules.push('Assist hints are hidden.');
-   }else rules.push(`Board ${c}×${r}.`);
-   const goal=campaign?`Score ${num(m.hp)} points${m.time?' in '+fmt(m.time):' without reaching the ceiling'}.`:info.text;
+    if(circ){
+     rules.push('Land a held monster three times to fire its assist.');
+     const n=reservesFor(config.room??0),s=loadSettings();
+     rules.push(n?`${n} reserve ${n>1?'slots':'slot'}: ${keyName(s.controls.reserve1)}${n>1?' / '+keyName(s.controls.reserve2):''} stores or withdraws a dose.`:'Reserves unlock in chapter 2.');
+    }
+   }
+   if(circ&&config.room===19){
+    threats.replaceChildren(el('p',{class:'mm-goal',text:'Resistance → Rejection → Collapse'}),
+     el('p',{text:'Watch the strike counter. The floor rises first. Below 70% integrity, the building can claim tissue. Below 30%, it can bite. Six drops without a clear increase pressure.'}));
+   }
+   const goal=campaign?circ?`Reduce integrity to zero. Score ${num(m.hp)} points before the stack reaches the ceiling.`:`Score ${num(m.hp)} points${m.time?' in '+fmt(m.time):''}.`:info.text;
    return el('div',{class:'mm-brief'},panel('mm-side',
-     el('p',{class:'mm-kicker',text:campaign?`Level ${m.id}`:info.name}),
+     el('p',{class:'mm-kicker',text:campaign?`Room ${m.id}`:info.name}),
      el('h1',{text:campaign?m.title:info.name}),
      el('p',{class:'mm-goal',text:goal}),
-     rules.length?el('ul',{class:'mm-rules'},rules.map(x=>el('li',{text:x}))):null,
+     el('ul',{class:'mm-rules'},rules.map(x=>el('li',{text:x}))),
      threats,
      el('footer',{class:'mm-actions'},
       btn(campaign?'Begin room':'Begin',()=>call('play'),'primary',{'data-autofocus':''}),
@@ -193,47 +213,64 @@ export function createMenu(root,api={}){
    return el('div',{class:'mm-center'},panel('mm-narrow',head(data.replay?'Replay paused':'Paused',m?`Room ${m.id} · ${m.title}`:(MODES.find(x=>x.id===config.mode)||{}).name),
     el('div',{class:'mm-stack'},
      btn('Resume',()=>call('play'),'primary',{'data-autofocus':''}),
-     !data.replay&&btn('Retry',()=>call('retry')),
+     !data.replay&&btn(m?'Restart room':'Restart',()=>call('retry')),
      btn('Settings',()=>go('settings',{},true)),
      btn('How to play',()=>go('help',{},true)),
      btn('Export replay',()=>call('exportReplay')),
-     btn(m?'Back to hall':'Quit to menu',()=>m?call('hall'):call('home'),'quiet'))));
+     btn(m?'Back to hall':'Quit to menu',()=>m?call('hall'):call('home'),'quiet')),
+    !data.replay&&el('p',{class:'dim mm-note',text:'Your run is saved while paused.'})));
   },
   results(){
-   const state=data.state||{},config=state.config||api.config||{},won=state.status==='won',mode=config.mode||'campaign',m=mode==='campaign'?missions[config.room]:null;
+   const state=data.state||{},config=state.config||api.config||{},won=state.status==='won',mode=config.mode||'campaign',m=mode==='campaign'?(roomRules(config)||missions[config.room]):null;
    const stats=[['Score',num(state.score)],m&&['Target',num(m.hp)],['Lines',num(state.lines)],['Pieces',num(state.drops)],['Time',fmtPrec(state.time)],mode==='training'&&['Faults',num(state.faults)],mode==='training'&&['Streak',num(state.streak)]].filter(Boolean);
+   const retryKey=keyName(loadSettings().controls.retry);
+   const advice=m&&!won&&!data.replay?m.enemies.slice(0,2).map(id=>threatNotes(id,m)[1]):[];
+   if(advice.length&&!state.lines)advice.unshift(`Spread your drops across the chamber. Fill all ${state.cols} spaces in a row to clear it.`);
    return el('div',{class:'mm-center'},panel('mm-narrow mm-results '+(won?'won':'lost'),
-    el('p',{class:'mm-kicker',text:won?(mode==='sprint'?'Finished':'Room cleared'):'Run over'}),
+    el('p',{class:'mm-kicker',text:data.replay?'Replay complete':won?(mode==='sprint'?'Finished':'Room cleared'):m?`Containment failure · ${m.id}`:'Run over'}),
     el('h1',{text:data.replay?state.reason:won?(m?m.title:'Well stacked'):'Overwhelmed'}),
     state.reason&&!won&&!data.replay&&el('p',{class:'mm-goal',text:state.reason}),
     data.record&&el('p',{class:'mm-badge',text:'New personal best'}),
     data.replay&&el('p',{class:'mm-badge',text:'Replay'}),
     el('dl',{class:'mm-stats'},stats.map(([k,v])=>el('div',{},el('dt',{text:k}),el('dd',{text:v})))),
     m&&state.score!=null&&el('div',{class:'mm-meter','aria-hidden':'true'},el('i',{style:`width:${Math.min(100,state.score/m.hp*100)}%`})),
+    m&&!won&&state.score!=null&&el('p',{class:'dim',text:`${Math.min(100,Math.floor(state.score/m.hp*100))}% of the target reached.`}),
+    advice.length?el('div',{class:'mm-advice'},el('h3',{text:'Next attempt'}),el('ul',{},advice.map(x=>el('li',{text:x})))):null,
     el('footer',{class:'mm-actions'},
-     !data.replay&&btn('Retry',()=>call('retry'),'primary',{'data-autofocus':''}),
+     !data.replay&&btn(`Retry (${retryKey})`,()=>call('retry'),'primary',{'data-autofocus':''}),
      btn('Export replay',()=>call('exportReplay')),
      btn(m?'Hall':'Menu',()=>m?call('hall'):call('home'),'quiet'))));
   },
   modes(){
-   const o=options();
-   const modeBtns=MODES.map(md=>el('button',{type:'button',class:'mm-card'+(o.mode===md.id?' on':''),'aria-pressed':o.mode===md.id,'data-autofocus':o.mode===md.id||null,
-     onclick:()=>{sfx('select');o.mode=md.id;saveOptions();render()}},el('b',{text:md.name}),el('span',{text:md.text})));
-   const sizeBtns=sizes.map(([c,r],i)=>btn(`${c}×${r}`,()=>{o.size=i;saveOptions();render()},o.size===i?'on':'',{'aria-pressed':o.size===i}));
-   return panel('mm-wide',head('Play','Pick a mode and set it up. Select a mode to resume its saved run.'),
+   const o=options(),list=MODES.filter(x=>x.id!=='campaign'),cur=list.find(x=>x.id===o.mode)||list[0];
+   const modeBtns=list.map(md=>el('button',{type:'button',class:'mm-card'+(cur===md?' on':''),'aria-pressed':cur===md,'data-autofocus':cur===md||null,
+     onclick:()=>{sfx('select');o.mode=md.id;saveOptions();render()}},el('b',{text:md.name}),el('span',{text:md.text}),api.runs?.[md.id]&&el('em',{text:'Saved run'})));
+   const sizeBtns=sizes.map(([w,h],i)=>btn(`${w}×${h}`,()=>{o.size=i;saveOptions();render()},o.size===i?'on':'',{'aria-pressed':o.size===i}));
+   const training=cur.id==='training';
+   return panel('mm-wide',head('Other modes','The campaign has its own fixed 12×22 board. Practice modes use these settings.'),
     el('div',{class:'mm-cards',role:'group','aria-label':'Mode'},modeBtns),
     el('div',{class:'mm-opts'},
      el('div',{class:'mm-opt'},el('h3',{text:'Board size'}),el('div',{class:'mm-seg',role:'group'},sizeBtns)),
-     el('div',{class:'mm-opt'},el('h3',{text:'Assists'}),o.mode==='campaign'?el('p',{class:'dim',text:'Assists are always enabled in campaign.'}):el('div',{class:'mm-seg',role:'group'},
+     el('div',{class:'mm-opt'},el('h3',{text:'Assists'}),el('div',{class:'mm-seg',role:'group'},
       btn('On',()=>{o.assists=true;saveOptions();render()},o.assists?'on':'',{'aria-pressed':o.assists}),
-      btn('Off',()=>{o.assists=false;saveOptions();render()},!o.assists?'on':'',{'aria-pressed':!o.assists})),o.mode!=='campaign'&&el('p',{class:'dim',text:o.assists?'Held monsters can charge and trigger assists.':'Held monsters do not trigger assists.'})),
-     el('div',{class:'mm-opt'},el('h3',{text:'Training feedback'}),el('div',{class:'mm-seg',role:'group'},FEEDBACK.map(([id,n])=>btn(n,()=>{o.feedback=id;saveOptions();render()},o.feedback===id?'on':'',{'aria-pressed':o.feedback===id}))),el('p',{class:'dim',text:FEEDBACK.find(f=>f[0]===o.feedback)[2]}))),
+      btn('Off',()=>{o.assists=false;saveOptions();render()},!o.assists?'on':'',{'aria-pressed':!o.assists})),el('p',{class:'dim',text:o.assists?'Held monsters can charge and trigger assists.':'Held monsters do not trigger assists.'})),
+     training&&el('div',{class:'mm-opt'},el('h3',{text:'Training feedback'}),el('div',{class:'mm-seg',role:'group'},FEEDBACK.map(([id,n])=>btn(n,()=>{o.feedback=id;saveOptions();render()},o.feedback===id?'on':'',{'aria-pressed':o.feedback===id}))),el('p',{class:'dim',text:FEEDBACK.find(f=>f[0]===o.feedback)[2]}))),
     el('footer',{class:'mm-actions'},
-     api.runs?.[o.mode]&&btn(`Resume ${o.mode}`,()=>call('resume',o.mode)),
-     btn(o.mode==='campaign'?'Choose room':'Continue',()=>{
-       if(o.mode==='campaign')go('campaign');
-       else call('start',{mode:o.mode,room:0,size:o.size,assists:o.assists,feedback:o.feedback});
-      },'primary'),backBtn()));
+     btn(`Start ${cur.name}`,()=>{o.mode=cur.id;call('start',{mode:cur.id,room:0,size:o.size,assists:o.assists,feedback:o.feedback})},'primary'),
+     api.runs?.[cur.id]&&btn(`Resume ${cur.name}`,()=>call('resume',cur.id)),
+     backBtn()));
+  },
+  replace(){
+   const next=data.config||{},prev=data.previous||{};
+   return el('div',{class:'mm-center'},panel('mm-narrow mm-replace',
+    el('p',{class:'mm-kicker',text:'Saved run found'}),
+    el('h1',{text:'Replace your saved run?'}),
+    el('dl',{class:'mm-stats'},el('div',{},el('dt',{text:'Saved'}),el('dd',{text:configName(prev)})),el('div',{},el('dt',{text:'New'}),el('dd',{text:configName(next)}))),
+    el('p',{class:'dim',text:'Starting the new run discards the saved one for this mode.'}),
+    el('footer',{class:'mm-actions'},
+     btn('Resume saved run',()=>call('resume',next.mode),'primary',{'data-autofocus':''}),
+     btn('Replace with new run',()=>call('confirmStart',next)),
+     btn('Cancel',()=>call('cancelStart'),'quiet'))));
   },
   settings(){
    const s=loadSettings();
@@ -289,12 +326,13 @@ export function createMenu(root,api={}){
    if(!pr.collection)missions.forEach((m,i)=>{if(pr.rooms[i]?.clears>0||i<pr.unlocked)m.enemies.forEach(e=>seen.add(e))});
    const cards=MONSTERS.map((n,id)=>{
     const ok=seen.has(id),spec=missions.find(m=>m.enemies.includes(id));
-    const first=missions.find(m=>m.enemies.includes(id));
     return el('article',{class:'mm-mon'+(ok?'':' unknown'),tabindex:0,style:`--c:var(--m${id})`,'aria-label':ok?`${n}, ${ATTACKS[id]}`:'Undiscovered monster'},
      ok?el('img',{class:'mm-collection-art',src:`./assets/monster${id}.png`,alt:''}):piece(id,14),el('h3',{text:ok?n:'???'}),
      el('p',{class:'mm-atk',text:ok?ATTACKS[id]:'Not yet met'}),
-     ok?el('p',{text:threatNotes(id,spec)[0]}):el('p',{class:'dim',text:`Reach room ${first.id} to meet it.`}),
-     ok&&el('div',{class:'mm-actions'},...['neutral','impact'].map(kind=>{
+     ok?el('p',{text:threatNotes(id,spec)[0]}):el('p',{class:'dim',text:`Reach room ${spec.id} to meet it.`}),
+     ok&&el('div',{class:'mm-actions'},
+      btn('Practice',()=>call('practice',id),'primary'),
+      ...['neutral','impact'].map(kind=>{
       let take=0;
       return btn(kind==='neutral'?'Voice':'Impact',()=>call('audition',id,kind,take++%(kind==='neutral'||id===4?2:3)));
      })));
@@ -310,17 +348,19 @@ export function createMenu(root,api={}){
    return panel('mm-wide',head('How to play'),el('div',{class:'mm-cols'},
     el('div',{},el('h2',{text:'Goal'}),
      el('p',{text:'Each piece is a monster. Drop them into the board and complete rows to clear lines and score points.'}),
-     el('p',{text:'In the campaign, reach the room’s score target before time runs out or the stack reaches the ceiling.'}),
+     el('p',{text:'Points reduce chamber integrity. Reach zero before the stack fills the 12×22 chamber. Attacks and assists have timers, but rooms have no deadline.'}),
      el('h2',{text:'Rooms and enemies'}),
      el('p',{text:'Every room is guarded by one or more monsters. Read the briefing to see what each one does to you and how to answer it. Blyndoolie’s Adrenaline Rush makes other enemies attack at higher difficulty for 11 seconds.'}),
-     el('h2',{text:'Assists and charge'}),
-     el('p',{text:'Land monsters from Hold to charge. The third landing fires an assist. In campaign, meet a monster as an enemy to unlock its assist. Other monsters can charge but won’t spend the final dose.'}),
+     el('h2',{text:'Hold, charge and assists'}),
+     el('p',{text:'Store a monster, land its replacement, then swap back. Each retrieved landing lights a lamp. The third fires that monster’s assist. Meet a monster as an enemy to unlock its power. A dose with no target stays charged.'}),
      el('p',{text:'Trigger again within six placements to build a combo. Timed assists last eight seconds and add 200 points per line.'}),
-     ...['Alert · score 1.5× for clears in danger','Sedate · slow the fall and extend lock time','Calculation · preview two more monsters','Digest · eat up to eight waste cells','Echo Guide · highlight the landing','Stitch · seal a covered hole','Guard Break · remove up to six waste cells'].map((text,i)=>el('p',{},el('b',{},MONSTERS[i]+' — '),text)),
-     el('h2',{text:'Training'}),
+     el('h2',{text:'Reserves'}),
+     el('p',{text:`Reserve slots arrive with the chapters: none in chapter 1, one from chapter 2, two from chapter 3. With a ready dose, ${keyName(s.controls.reserve1)} or ${keyName(s.controls.reserve2)} stores it. With nothing ready, the key withdraws what the slot holds for your next landing.`}),
+     ...['Alert · score 1.5× for clears in danger','Sedate · slow the fall and extend lock time','Calculation · preview two more monsters','Digest · eat up to eight waste cells','Echo Guide · highlight the landing','Stitch · seal a covered hole','Guard Break · vent one pressure row and intercept the next eligible hit'].map((text,i)=>el('p',{},el('b',{},MONSTERS[i]+' — '),text)),
+     el('h2',{text:'Other modes'}),
      el('p',{text:'Training measures the inputs used to reach a placement against the optimum. Pieces disappear after locking. Choose Show for feedback, Redo to retry a fault, or Off to hide feedback.'}),
      el('h2',{text:'Danger'}),
-     el('p',{text:'When the stack climbs near the top the board warns you. A piece locked above the ceiling ends the run.'})),
+     el('p',{text:'When the stack climbs near the top the board warns you. A piece locked above the ceiling ends the run; retry from the results screen to restart the room.'})),
     el('div',{},el('h2',{text:'Controls'}),el('dl',{class:'mm-keys'},rows),el('p',{class:'dim',text:'Change these in Settings.'}))),
     el('footer',{class:'mm-actions'},btn('Settings',()=>go('settings')),backBtn()));
   }
@@ -397,7 +437,7 @@ export function createMenu(root,api={}){
  // ---------- rendering ----------
  function render(){
   const keepIdx=Array.from(rootEl.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]')).indexOf(document.activeElement);
-  const scroll=rootEl.querySelector('.mm-panel')?.scrollTop||0;
+  const scroll=ctxKeep?rootEl.querySelector('.mm-panel')?.scrollTop||0:0;
   rootEl.dataset.page=page;
   rootEl.replaceChildren(pages[page]());
   const p=rootEl.querySelector('.mm-panel');if(p)p.scrollTop=scroll;

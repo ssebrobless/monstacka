@@ -1,7 +1,8 @@
 import {photos} from './photos.js';
+import {drawHoldJar} from './injectors.js';
 import {isolateBanks,retract} from './docking.js';
 import {missions,names as monsters,parts} from './content.js';
-import {active,bottom,guardInterval,claimMax,meal,holdEnabled,preview,ABILITIES as abilityNames} from './engine.js';
+import {active,bottom,guardInterval,claimMax,meal,holdEnabled,preview,roomRules,ABILITIES as abilityNames} from './engine.js';
 const W=1600,H=900,img={},g=document.querySelector('#screen').getContext('2d',{alpha:false});
 let cols=10,rows=20,unit=35.5,scene='entry',floor=0,room=0,clock=0,reduce=false,breach,done,paused=false;
 const desk=()=>4;
@@ -65,7 +66,7 @@ function shadowPhoto(c,asset,x,y,w,h,blur=14){
  c.save();c.shadowBlur=blur;c.shadowColor='#000e';c.shadowOffsetY=6;c.drawImage(asset,x,y,w,h);c.restore();
 }
 const chamberCenter=380;
-let labBench=false;
+let labBench=false,circuit=null;
 const monitorLift=240;
 const backdrop=surface();
 const previews=[
@@ -114,7 +115,12 @@ function screenLine(c,label,x,y,size,col,width){
  c.font=`bold ${size}px Consolas, monospace`;
  const measured=c.measureText(label).width;
  if(measured>width)c.font=`bold ${Math.floor(size*width/measured)}px Consolas, monospace`;
- c.textAlign='center';c.fillStyle=col;c.fillText(label,x,y);
+ c.textAlign='center';c.fillStyle=col;
+ if(circuit){
+  c.save();c.shadowColor=col+'96';c.shadowBlur=8;
+  c.strokeStyle=col+'ab';c.lineWidth=.9;c.lineJoin='round';
+  c.strokeText(label,x,y);c.shadowBlur=2;c.fillText(label,x,y);c.restore();
+ }else c.fillText(label,x,y);
 }
 function facePlate(c){
  c.save();c.beginPath();c.moveTo(437,733);c.lineTo(1163,733);c.lineTo(1260,912);c.lineTo(340,912);c.closePath();
@@ -139,14 +145,15 @@ function finishHardware(c){
  const h=benchCtx;
  h.clearRect(0,0,W,H);
  cableBank(h);boardHousing(h);
- for(const sign of [-1,1]){crt(h,sign);equipmentWing(h,sign)}
+ for(const sign of [-1,1]){if(!circuit)crt(h,sign);equipmentWing(h,sign)}
+ if(circuit)circuit.mount(h,img,settings.dither);
  deckSpace(h);facePlate(h);h.restore();
  const px=h.getImageData(0,0,W,H),p=px.data;
  const amount=settings.dither/100,shadow=settings.black/100,light=settings.light/100;
  for(let y=0,k=0;y<H;y++)for(let x=0;x<W;x++,k+=4){
   if(!p[k+3])continue;
   const ax=Math.abs(x-800),inside=ax<cols*unit/2&&Math.abs(y-chamberCenter)<rows*unit/2;
-  const previewGlass=labBench?y>117&&y<229&&(Math.abs(x-424)<91||Math.abs(x-1196)<140):Math.abs(ax-336)<88&&y>350&&y<465;
+  const previewGlass=!circuit&&(labBench?y>117&&y<229&&(Math.abs(x-424)<91||Math.abs(x-1196)<140):Math.abs(ax-336)<88&&y>350&&y<465);
   const screen=inside||(!labBench&&Math.abs(ax-604)<107&&y>304&&y<459)||previewGlass||(ax<110&&y>787&&y<847);
   if(screen)continue;
   let shade=1-.20*shadow*ax/800;
@@ -156,7 +163,9 @@ function finishHardware(c){
   const l=(p[k]*.26+p[k+1]*.62+p[k+2]*.12)/255;
   const value=sat(l*(shade+.18*(light-.6))*(.86-.032*floor+.24*l));
   const dot=(bayer[((y>>1)&3)*4+((x>>1)&3)]+.5)/16;
-  const printed=Math.floor(value*8+dot)/8;
+  // More tonal steps on polished steel; coarser grain in the recesses.
+  const steps=circuit?(value>.48?12:7):8;
+  const printed=Math.floor(value*steps+dot)/steps;
   const delta=255*(value-l+amount*(printed-value)*.96);
   for(let n=0;n<3;n++)p[k+n]+=delta;
  }
@@ -236,7 +245,7 @@ function equipmentWing(c,sign){
   }
   shadowPhoto(c,img.rack,x-166,252,332,254,10);
   c.drawImage(img.slide,x-167,506,334,29);
-  if(floor>=2){
+  if(floor>=2&&!circuit){
    c.save();c.translate(x+sign*163,252);c.scale(-sign,1);
    c.drawImage(img.growth,0,0,76+floor*27,9+floor*10);c.restore();
   }
@@ -308,12 +317,15 @@ function livingJacket(sign,k,top){
 function cableBank(c){
  veins.length=0;
  for(const sign of [-1,1]){
-  for(const top of labBench?[true]:[true,false])for(let k=0;k<3;k++){
+  if(circuit){
+   c.save();c.beginPath();c.rect(sign<0?0:1030,0,570,285);c.clip();
+  }
+  for(const top of labBench?[true]:[true,false]) for(let k=0;k<3;k++){
    const pts=conduit(sign,k,top),w=top?14:k===1?26:18;
    const living=livingLead(sign,k,top);
    cable(c,pts,w,living?livingJacket(sign,k,top):img.coax);
    if(!living)continue;
-   const rows=[],lo=top?0:517,hi=top?284:socketHeight-24;
+   const rows=[],lo=top?0:517,hi=circuit?pts.at(-1)[1]:top?284:socketHeight-24;
    for(let n=1;n<pts.length;n++){
     const [x,y]=pts[n-1],[u,v]=pts[n];
     for(let j=Math.max(Math.ceil(y),lo);j<Math.min(v,hi);j++){
@@ -324,6 +336,7 @@ function cableBank(c){
    }
    veins.push({sign,rows,offset:k*.5});
   }
+  if(circuit)c.restore();
   if(!labBench){strainRelief(c,sign,true);strainRelief(c,sign,false)}
  }
 }
@@ -331,7 +344,8 @@ function cableTintMask(){
  maskReady=false;if(floor<3)return;
  maskCtx.clearRect(0,0,400,225);maskCtx.fillStyle='#fff';
  for(const {rows} of veins)for(const p of rows){
-  if(p.y%4||(labBench&&p.y>=330-monitorLift-4))continue;
+  if(p.y%4||(labBench&&!circuit&&p.y>=330-monitorLift-4))continue;
+   if(circuit&&p.x<1036&&p.x+p.w>564)continue;
   maskCtx.globalAlpha=.85*p.fade;maskCtx.fillRect(p.x/4,p.y/4,p.w/4,1);
  }
  maskCtx.globalAlpha=1;maskReady=true;
@@ -345,7 +359,8 @@ function pulseHarness(c,rhythm){
  for(const v of veins){
   for(let j=0;j<v.rows.length;j+=3){
    const height=Math.min(3,v.rows.length-j),row=v.rows[j];
-   if(labBench&&row.y>=330-monitorLift-3)break;
+   if(labBench&&!circuit&&row.y>=330-monitorLift-3)break;
+   if(circuit&&row.x<1034&&row.x+row.w>566)continue;
    const cycle=clock*(.65+.28*t)-row.y/400+v.sign*.09+v.offset*.06;
    const beat=rhythm?rhythm.heart:Math.max(0,Math.cos(2*Math.PI*cycle))**6;
    const expansion=power*row.fade*(.4+3.6*beat);
@@ -359,6 +374,14 @@ function conduit(sign,k,top){
  const pts=[];
  for(let j=0;j<=48;j++){
   const t=j/48,u=1-t;
+  if(circuit&&top){
+   const end=sign<0?415+24*k:1085+19*k;
+   const start=sign<0?[400,482,516][k]:[1156,1220,1249][k];
+   const sag=sign<0?[37,-15,17][k]:[9,-32,24][k];
+   const x=start+(end-start)*t*t*(3-2*t)+sag*Math.sin(t*Math.PI)*u;
+   const bottom=sign<0?88:184;
+   pts.push([x,-65+(bottom+65)*t]);continue;
+  }
   const x=top?217+16*k+122*t*u*u+267*t*t*u+105*t*t*t:
     336+(k-1)*24+(socketOffset-336)*t*t*(3-2*t)+(10+10*k)*16*t*t*u*u;
   const y=top?-95*u*u*u+165*t*u*u+549*t*t*u+350*t*t*t-(labBench?monitorLift*t:0):485+t*(deckLip+8-485);
@@ -755,6 +778,7 @@ export function prepare(which,index,options,progress,size){
  for(const id of progress.completed){const m=missions[id];done[+m.id[0]-1].add(+m.id[2]-1)}
  reduce=options.reduce;settings.dither=options.dither;focusFace=null;maskReady=false;paused=false;
  labBench=!!options.labBench;
+ circuit=options.circuit??null;
  if(size){[cols,rows]=size;unit=Math.min(710/rows,420/cols)}
  hintUntil=flashUntil=0;impact=-1;breach=null;
  const c=bg;c.fillStyle='#030407';c.fillRect(0,0,W,H);
@@ -821,12 +845,13 @@ function staticGlass(c,x,y,w,h,r){
  }
  const f=reduce?0:Math.floor(clock*15);
  c.save();c.beginPath();c.roundRect(x,y,w,h,r);c.clip();
- c.globalAlpha=.052;c.globalCompositeOperation='screen';c.imageSmoothingEnabled=false;
+ c.globalAlpha=reduce?.04:.085;c.globalCompositeOperation='screen';c.imageSmoothingEnabled=false;
  c.drawImage(phosphor,(f*31+x)%90,(f*73+y)%108,w,h,x,y,w,h);
  c.restore();
 }
 function responseStamp(c,id,x,y,color,urgent){
  c.save();c.translate(x,y);c.strokeStyle=color;c.lineWidth=3;c.lineCap='round';
+ if(circuit){c.scale(1.22,1.22);c.shadowColor=color+'ac';c.shadowBlur=6;c.lineWidth=3.5}
  if(id===2){
   c.beginPath();c.arc(0,0,17,-.4,4.5);c.stroke();
   path(c,[-10,-22,-3,-16,-12,-10],null,color,3);
@@ -856,12 +881,20 @@ function instruments(c,s,spec,down,opts){
  const n=spec?spec.preview:5,total=readout?preview(s):n;
  const held=labBench?previews[0].center:452,next=labBench?previews[1].center:1124;
  const cy=labBench?173:403;
+ if(opts.circuit){
+  label('Hold',356,58,79);label('Next',1310,58,125);
+  // The physical specimens are above the room, not holes in a CRT.
+  opts.circuit.delivery(c,s,smallPiece,opts.reduce);
+  opts.circuit.instruments(c,s,readout,opts.reduce,opts.controls);
+  for(const y of [553,643])staticGlass(c,72,y,159,33,2);
+ }else{
  label('Hold',held,labBench?69:310,145);label('Next',next,labBench?69:310,145);
  if(locked||s.hold===null)screenLine(c,locked?'LOCKED':'EMPTY',held,cy+8,25,locked?gold:pale,122);
  else smallPiece(c,s.hold,held,cy,labBench?163:125,labBench?99:90);
  if(readout?.denied||readout?.swapPulse){
   const hue=readout.denied?'#ff9573':mint;
   c.strokeStyle=hue+'b0';c.lineWidth=2;c.beginPath();c.roundRect(held-88,cy-52,176,104,10);c.stroke();
+ }
  }
  const queued=i=>s.queue[i];
  function bonusPair(c,x,start){
@@ -871,11 +904,12 @@ function instruments(c,s,spec,down,opts){
    smallPiece(c,queued(start+k),cx+10,393,56,43);
   }
  }
+ if(!opts.circuit){
  const width=labBench?previews[1].glass:130,height=labBench?100:88;
  const first=total===1?width:width*(total<=3?.55:.41);
  const columns=Math.ceil((total-1)/2);
  const slot=columns?(width-first)/columns:0;
- c.beginPath();c.roundRect(next-width/2,cy-height/2,width,height,8);c.clip();
+ c.save();c.beginPath();c.roundRect(next-width/2,cy-height/2,width,height,8);c.clip();
  smallPiece(c,queued(0),next-(width-first)/2,cy,first-6,height-3);
  for(let i=1;i<total;i++){
   const column=(i-1)%columns,row=Math.floor((i-1)/columns);
@@ -885,22 +919,30 @@ function instruments(c,s,spec,down,opts){
   if(i>=n)rect(c,cx-slot/2+2,sy-sh/2+1,slot-4,sh-2,'#ffdc7a20',4,'#ffdc7a88',1);
   smallPiece(c,queued(i),cx,sy,slot-7,sh-6);
  }
- c.restore();
- if(labBench){
-  staticGlass(c,held-89,cy-52,178,104,10);
-  staticGlass(c,next-140,cy-52,280,104,10);
+  c.restore();
+  if(labBench){
+   staticGlass(c,held-89,cy-52,178,104,10);
+   staticGlass(c,next-140,cy-52,280,104,10);
+  }
  }
  function bank(sign,title,lines){
   if(readout){
    const x=bayCenter(sign)+9;
-   handText(c,title,sign<0?167:1491,233,30,sign<0?mint:gold,'center',sign<0?239:151);
+   const inset=sign<0&&opts.circuit;
+   const fascia=opts.circuit&&sign>0;
+   if(fascia)rect(c,1290,218,176,32,'#0a1012ed',4);
+   handText(c,title,fascia?1378:inset?103:sign<0?167:1491,fascia?244:233,fascia?27:30,sign<0?mint:gold,'center',inset?151:sign<0?239:151);
    const hue=sign<0?readout.ink:readout.threatInk;
    c.save();c.beginPath();c.roundRect(x-96,288,192,169,9);c.clip();
    rect(c,x-96,288,192,169,'#031013');
-   glow(c,x,369,132,hue,.115);
+   glow(c,x,369,132,hue,opts.circuit?.16:.115);
+   if(opts.circuit){
+    rect(c,x-95,288,190,169,grad(c,288,169,'#ffffff13','#cceee500','#0000','#0007'),9);
+    rect(c,x-78,297,156,1,'#e8ffff42');
+   }
    const isAction=sign>0&&actionFirst;
    if(isAction&&readout.owner>=0)responseStamp(c,readout.owner,x,332,hue,readout.urgent);
-   for(let i=0;i<lines.length;i++)screenLine(c,lines[i],x,(isAction?409:382)+(i-(lines.length-1)/2)*37,i?25:27,i?(isAction?mint:pale):hue,181);
+   for(let i=0;i<lines.length;i++)screenLine(c,lines[i],x,(isAction?409:382)+(i-(lines.length-1)/2)*38,opts.circuit?(i?29:34):(i?25:27),i?(isAction?mint:pale):hue,183);
    c.restore();staticGlass(c,x-96,288,192,169,9);return;
   }
   label(title,bayCenter(sign),264,282);c.save();rackPose(c,sign);const x=sign<0?166:1402;
@@ -916,7 +958,13 @@ function instruments(c,s,spec,down,opts){
   const lower=actionFirst?readout.right:readout.response;
   const diagram=!actionFirst&&readout.owner>=0;
   if(diagram)responseStamp(c,readout.owner,1324,636,readout.threatInk,readout.urgent);
-  lower.forEach((line,i)=>screenLine(c,line,diagram?1431:1402,644+(i-(lower.length-1)/2)*33,25,i?(actionFirst?pale:mint):readout.threatInk,diagram?152:204));
+  c.save();c.beginPath();c.roundRect(1283,566,238,138,34);c.clip();
+  if(opts.circuit){
+   glow(c,1402,636,133,readout.threatInk,.1);
+   if(lower.length>1)rect(c,diagram?1360:1325,650-(lower.length-1)*16,diagram?143:154,1,readout.threatInk+'70');
+  }
+  lower.forEach((line,i)=>screenLine(c,line,diagram?1431:1402,644+(i-(lower.length-1)/2)*34,opts.circuit?(i?28:31):25,i?(actionFirst?pale:mint):readout.threatInk,diagram?152:204));
+  c.restore();
   staticGlass(c,1283,566,238,138,34);
  }else{
  const holdId=s.fromHold?s.piece.id:s.hold;
@@ -958,7 +1006,7 @@ function instruments(c,s,spec,down,opts){
   const signal=down('drop')||down('hold')||down('cw')||down('ccw')||down('flip')||down('left')||down('right')||down('soft');
  const energy=signal?.8:kick;
   const meters=[[117,595],[171,595],[224,595],[278,595],[331,595],[115,681],[168,681],[224,681],[276,681]];
-  meters.forEach(([x,y],i)=>{
+  if(!opts.circuit)meters.forEach(([x,y],i)=>{
    const stroke=readout?.rhythm?.bass??0;
    x-=22;const v=i===0?s.piece.x/(cols-1):i===1?level:Math.min(1,.29+.16*Math.sin(clock*1.8+i)+.39*energy+stroke*(i%2?.18:.33));
    const angle=(v-.5)*1.7,l=22;
@@ -967,7 +1015,7 @@ function instruments(c,s,spec,down,opts){
   });
  deckSpace(c);label(spec?'Level':mode==='sprint'?'Sprint':'Score',800,747,235);
  rect(c,677,759,246,69,'#05181a',4);
- const top=spec?`HP ${Math.max(0,spec.hp-s.score)} / ${spec.hp}`:mode==='sprint'?`${s.lines}/40 LINES`:mode==='training'?`${s.streak} STREAK`:String(s.score);
+ const top=spec?s.config.circulation?`INTEGRITY ${Math.max(0,Math.ceil(100*(1-s.score/spec.hp)))}%`:`HP ${Math.max(0,spec.hp-s.score)} / ${spec.hp}`:mode==='sprint'?`${s.lines}/40 LINES`:mode==='training'?`${s.streak} STREAK`:String(s.score);
  screenLine(c,top,800,786,25,gold,228);screenLine(c,`${spec?.id??''}  ${timer}`,800,815,25,mint,225);
  if(labBench)staticGlass(c,677,759,246,69,4);
   const pull=down('soft'),dir=Number(down('right'))-Number(down('left'));
@@ -984,10 +1032,11 @@ function instruments(c,s,spec,down,opts){
 }
 function cues(c,s,opts){
  const {x,y,w,h,unit:u}=field(),ghost=bottom(s),echo=active(s)===4;
+ if(opts.circuit)opts.landingY=ghost;
  for(const [i,j] of parts[s.piece.id][s.piece.rot].cells){
   rect(c,x+(s.piece.x+i)*u+1,y+(ghost+j)*u+1,u-2,u-2,echo?'#ffc67850':'#b2fcff12',3,echo?'#ffc36d':opts.contrast?'#fff':'#c2f5edab',opts.contrast||echo?3:1.4);
  }
- const campaign=s.config.mode==='campaign',spec=campaign?missions[s.config.room]:null;
+ const spec=roomRules(s.config);
  if(spec?.enemies.includes(5)||s.claims.length){
   const sx=x+Math.floor(cols/2)*u,sy=y+h-u*2;
   rect(c,sx+2,sy+2,u-4,u-4,'#f5529440',6,'#f792b6',2);
@@ -1022,12 +1071,18 @@ function rippleDots(c,s,x,y,u,waves){
  c.restore();
 }
 export function matchFrame(s,opts,down,voice,frozen=false){
- clock=s.time;paused=frozen;const spec=s.config.mode==='campaign'?missions[s.config.room]:null;
+ clock=s.time;paused=frozen;const spec=roomRules(s.config);
  g.drawImage(base,0,0);pulseHarness(g,opts.readout?.rhythm);if(!labBench)wetLive(g);breathe(g);
  if(!labBench&&!reduce&&clock<flashUntil){for(const sx of [464,1136])glow(g,sx,484,145,palette[tint],.32*(flashUntil-clock))}
+ const shake=opts.circuit&&!reduce?opts.circuit.shake(clock):0;
+ if(shake){
+  // Displace only the steel banks, not the well, reticles or CRT typography.
+  for(const x of [26,1244])g.drawImage(base,x,252,330,476,x,252+shake,330,476);
+ }
  instruments(g,s,spec,down,opts);
  if(labBench){
-  livingRack(g,opts.readout?.rhythm);
+  if(opts.circuit)drawHoldJar(g,s,opts,biology);
+  else livingRack(g,opts.readout?.rhythm);
   // Small exhaust fan recessed in the blank end of each instrument shelf.
   for(const side of [-1,1]){
    const rpm=reduce?0:Math.min(7,Math.floor(clock*6));
@@ -1040,6 +1095,12 @@ export function matchFrame(s,opts,down,voice,frozen=false){
  const {x,y,w,h,unit}=field();g.save();g.beginPath();g.rect(x,y,w,h);g.clip();
  if(opts.contrast)rect(g,x,y,w,h,'#0009');
  if(opts.ripples&&!reduce&&s.status==='playing')rippleDots(g,s,x,y,unit,opts.readout.waves);
+ if(opts.circuit&&opts.readout.dose>=0&&!reduce&&s.status==='playing'){
+  const p=s.piece,k=Math.floor(clock*16)%24;
+  g.save();g.globalCompositeOperation='screen';g.globalAlpha=.46;
+  g.drawImage(img.steam,k%6*192,Math.floor(k/6)*192,192,192,x+(p.x+parts[p.id][p.rot].w/2-1.6)*unit,y+(p.y-2.8)*unit,3.2*unit,3.3*unit);
+  g.restore();
+ }
  biology.draw(g,s,x,y,unit,clock,opts,voice);
  if(s.status==='playing')cues(g,s,opts);
  g.restore();
@@ -1051,6 +1112,11 @@ export function matchFrame(s,opts,down,voice,frozen=false){
  }
  g.restore();
  if(!opts.readout&&clock<hintUntil)handText(g,hint,1550,96,37,'#ffda92','right',470);
+}
+export function foreground(s,opts){
+ if(!opts.circuit)return;
+ livingRack(g,opts.readout?.rhythm);
+ opts.circuit.tissue(g,s,reduce,opts.readout?.rhythm?.heart??0,img.steam);
 }
 export function beginExit(s){
  const {x,y,w,h,unit:u}=field(),bodies=[];
@@ -1103,7 +1169,7 @@ export function exitFrame(t){
  }else filmedDoor(Math.min(20,Math.max(0,Math.floor((age-.36)*15))),feather(age/.38));
  if(finalRoom())spill(g,feather((age-.55)/1.1));return age>=1.8;
 }
-export function threshold(){return {...field(),backdrop,hardware:bench}}
+export function threshold(){return {...field(),backdrop,hardware:bench,circuit:!!circuit}}
 
 // Keep the recorded audio as the clock, including after pause/resume.
 let filmSurface,filmContext,filmFrame=-1;

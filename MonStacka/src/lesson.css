@@ -7,3 +7,6 @@
 .lesson button{display:block;width:100%;border:0;padding:.65cqw;background:var(--cue);color:#091513;font-weight:650;border-radius:.25cqw}
 .lesson .skip{font-size:1.08cqw;padding-bottom:0;background:none;color:#b9c7c6}
 .lesson button:hover{filter:brightness(1.18)}
+.lesson[data-paused=true]{--cue:#d7dde0}
+.lesson .leave{margin-top:.5cqw;font-size:1.08cqw;padding-bottom:0;background:none;color:#b9c7c6}
+.lesson [hidden]{display:none}
