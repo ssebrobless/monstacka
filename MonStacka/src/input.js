@@ -1,4 +1,4 @@
-export function input({settings,menu,unlock,submit,back,navigate,accept,suspend,fullscreen,lessonAction,retry}){
+export function input({settings,menu,unlock,submit,back,navigate,accept,suspend,fullscreen,lessonAction,lessonAlternate,retry}){
  const held=new Map(),pads=new Set();let attached=null;
  const keyName=code=>Object.keys(settings.controls).find(k=>settings.controls[k]===code)??({KeyX:'cw',KeyP:'pause',Escape:'pause'})[code];
  function press(code,action){
@@ -62,7 +62,7 @@ export function input({settings,menu,unlock,submit,back,navigate,accept,suspend,
     const expected=lessonAction?.();
     if(expected){
      if(i===0&&expected==='next')submit('next');
-     else if(action===expected||action==='pause')press(code,action);
+     else if(action===expected||action==='pause'||(action&&action===lessonAlternate?.()))press(code,action);
     }else if(!navigate(dir?'Arrow'+dir:i===0?'Enter':i===1?'Escape':''))press(code,action);
    }
   }

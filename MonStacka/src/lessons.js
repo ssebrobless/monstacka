@@ -21,11 +21,11 @@ const demonstrations=[
 export const reserveLessons={2:'reserve1',4:'reserve2'};
 export function lesson(id,size,{basics=false}={}){
  const [enemy,watch,react,result]=demonstrations[id];
- const config={mode:'campaign',room:introductions[id],size,seed:617,assists:true,circulation:true,revision:3};
+ const config={mode:'campaign',room:introductions[id],size,seed:617,assists:true,circulation:true,revision:3,unlocked:unlocks(introductions[id])};
  const bank=reserveLessons[id],slot=bank&&bank.slice(-1),guard=id===6;
  let state,phase=0,remaining=0;
  function board(kind){
-  state=create(config);populate(state,kind);
+  state=create(config);state.lessonEnemy=id;populate(state,kind);
   state.piece.y=1;
  }
  // The authored first board of each demonstration.
@@ -34,15 +34,15 @@ export function lesson(id,size,{basics=false}={}){
   if(id===1)state.charge=2;
   if(id===2){state.turns=4;state.piece={id:2,x:3,y:2,rot:0}}
  }
- setup();
- if(basics)board('low');
+ if(basics)board('low');else setup();
  const S=(kind,side,title,body,action,label,wait=Math.round(HZ*.35),also)=>({kind,side,title,body,action,label,wait,also});
  const stages=[];
  if(basics)stages.push(
   S('basic','enemy','Controls · Move','Slide the piece sideways.','right','Move',undefined,'left'),
   S('basic','enemy','Controls · Rotate','Turn it a quarter turn.','cw','Rotate'),
   S('basic','enemy','Controls · Soft drop','Lower the monster a step. Hold this key during play to bring it down faster.','soft','Lower'),
-  S('setup','enemy','Controls · Drop','Hard drop locks the piece at once. The lesson then resets the board.','drop','Drop')
+  S('step','enemy','Controls · Drop','Send the monster straight to its outline. It locks on landing.','drop','Drop'),
+  S('setup','enemy','Controls · Landed','That monster stays in the stack. Fill a row to clear it. Next, try a board with a gap ready for you.','next','Try the gap')
  );
  stages.push(
   S('enemy','enemy','Enemy · '+enemy,watch,id===2?'cw':'next','Trigger attack',HZ),
@@ -71,7 +71,7 @@ export function lesson(id,size,{basics=false}={}){
   let events=[];
   switch(st.kind){
    case 'basic':events=step(state,[action,'-'+action]);break;
-   case 'setup':events=step(state,[action]);setup();break;
+   case 'setup':setup();break;
    case 'enemy':
     if(id===2)events=step(state,[action]);
     else{
@@ -105,6 +105,10 @@ export function lesson(id,size,{basics=false}={}){
  function tick(){if(remaining>0){remaining--;return step(state)}return []}
  return {id,advance,tick,get state(){return state},get done(){return phase===stages.length},get phase(){return phase},
   get total(){return stages.length},get last(){return phase===stages.length-1},
-  get prompt(){const {title,body,action,label,side,also}=stages[phase];return {title,body,action,label,side,also}}
+  get prompt(){
+   const {title,body,action,label,side,also}=stages[phase];
+   // Spit changes the left charge rack, not the enemy monitor.
+   return {title,body,action,label,side,also,showLeft:id===1&&side==='enemy'};
+  }
  };
 }

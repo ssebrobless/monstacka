@@ -2,8 +2,23 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {create,step,HZ,guardInterval} from '../src/engine.js';
 import {createCues} from '../src/lab-cues.js';
+import {lesson} from '../src/lessons.js';
 import {specimen} from '../src/injectors.js';
 import {populate,triggerEnemy,triggerAssist} from '../src/lab-sim.js';
+
+test('each room 4.1 lesson identifies its own enemy without hiding threats in normal play',()=>{
+ const cues=createCues();
+ for(const id of [3,1]){
+  cues.reset();
+  const demo=lesson(id,3);
+  assert.equal(cues.readout(demo.state).owner,id);
+  for(const e of demo.advance('next'))cues.event(e,demo.state);
+  assert.equal(cues.readout(demo.state).owner,id);
+ }
+ cues.reset();
+ const room=cues.readout(create({room:12,circulation:true}));
+ assert.ok([3,1].every(id=>room.slots.some(slot=>slot?.id===id)));
+});
 
 function fixture(){
  const s=create({lab:{policy:'store',threshold:3},seed:17});

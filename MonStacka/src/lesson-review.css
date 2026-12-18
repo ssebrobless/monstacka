@@ -1,0 +1,17 @@
+.lesson-review{width:min(700px,96vw);max-height:96vh;background:linear-gradient(130deg,#162324,#090e12);border:1px solid #52615e;border-top:4px solid #96e7cd;color:#fff5df;font:16px/1.4 'Segoe UI',sans-serif;padding:clamp(14px,3vh,32px);color-scheme:dark}
+.lesson-review::backdrop{background:radial-gradient(ellipse,#07111399,#030506ee)}
+.lesson-review small,.lesson-review footer{font:14px Consolas,monospace;color:#98dfca}
+.lesson-review h1{font:clamp(30px,5vh,48px)/1 'Seb Hand',sans-serif;margin:9px 0}
+.lesson-review p{color:#c9d6cf;margin:10px 0 18px}
+.lesson-review div,.lesson-review footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lesson-review nav div{margin:5px 0}
+.lesson-review button{color:inherit;padding:8px 14px;border:1px solid #425353;background:#192526;border-radius:4px}
+.lesson-review .play{display:flex;gap:16px;align-items:center;flex:1;font-weight:600;text-align:left}
+.lesson-review img{width:46px;height:clamp(28px,4vh,42px);object-fit:contain}
+.lesson-review .play span{margin-left:auto;color:#ffcf92}
+.lesson-review .export,.lesson-review .next{margin-left:auto;background:#a3e3cd;color:#081716;font-weight:600}
+.lesson-review button:hover{border-color:#ffcf92;filter:brightness(1.18)}
+.lesson-review form>label{display:block;margin:14px 0}
+.lesson-review textarea{display:block;width:100%;background:#080e10;border:1px solid #586763;border-radius:4px;color:inherit;padding:7px;font:inherit;resize:vertical;margin-top:4px}
+.lesson-review input{accent-color:#a3e3cd}
+.lesson-review footer{border-top:1px solid #384845;margin-top:16px;padding-top:14px}

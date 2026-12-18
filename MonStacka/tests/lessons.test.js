@@ -39,6 +39,9 @@ test('basic controls open the first encounter only and leave the guided board un
  const actions=[];
  while(basic.prompt.action!=='next'){actions.push(basic.prompt.action);basic.advance(basic.prompt.action)}
  assert.deepEqual(actions,['right','cw','soft','drop']);
+ assert.equal(basic.state.drops,1);
+ assert.ok(basic.state.cells.length>0);
+ basic.advance('next');
  const fresh=lesson(6,0);
  assert.equal(JSON.stringify(basic.state.cells),JSON.stringify(fresh.state.cells));
  assert.deepEqual(basic.state.piece,fresh.state.piece);
@@ -99,7 +102,7 @@ test('both new encounters unlock in 4.1; earlier unknown assists charge but neve
 register('data:text/javascript,'+encodeURIComponent(`export async function load(u,c,n){return u.endsWith('.css')?{format:'module',source:'',shortCircuit:true}:n(u,c)}`));
 function el(){
  const kids={};
- return {dataset:{},hidden:false,textContent:'',className:'',src:'',blur(){},append(){},
+ return {dataset:{},hidden:false,textContent:'',className:'',src:'',blur(){},focus(){},append(){},
   set innerHTML(v){},querySelector:q=>kids[q]??={hidden:false,textContent:'',dataset:{},focus(){},src:''},kids};
 }
 globalThis.document={createElement:el};
@@ -124,6 +127,16 @@ test('pause freezes the lesson; escape-equivalent input toggles and never skips'
  assert.deepEqual(log.finished,[]);
 });
 
+test('movement requires a direction, not an unrelated confirm; Spit leaves the lamps exposed',()=>{
+ const {v}=view();
+ v.open([6],3,false);
+ assert.equal(v.alternate,'left');
+ v.input('next');assert.equal(v.expected,'right');
+ v.input('left');assert.equal(v.expected,'cw');
+ const spit=lesson(1,3);assert.ok(spit.prompt.showLeft);
+ assert.equal(spit.state.charge,2);spit.advance('next');
+ assert.ok(spit.prompt.showLeft);assert.equal(spit.state.charge,0);
+});
 test('skip leaves only the current monster',()=>{
  const {v,log}=view();
  v.open([4,2,6],1,false);

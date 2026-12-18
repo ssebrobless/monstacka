@@ -48,6 +48,7 @@ function present(e,state){
 }
 const previewId=new URLSearchParams(location.search).get('lesson');
 const practiceOnly=/^[0-6]$/.test(previewId);
+let lessonReview;
 const tutorial=createLessonView(stage,settings,{
  reset(){
   chamber.reset();biology.reset();circuit.reset();equipment.reset();effects.reset();lights.clear();lag=0;
@@ -57,7 +58,11 @@ const tutorial=createLessonView(stage,settings,{
   present(e,state);
   if(e.type==='hold'||e.type==='drop'||e.type==='rotate')lights.set(e.type==='rotate'?'cw':e.type,state.tick+16);
  },
- finish(ids){
+ finish(ids,stoppedAt){
+  if(lessonReview){
+   mode='review';machineAudio(false);sound.pause(true);
+   lessonReview.rate(ids[0],stoppedAt);return;
+  }
   if(practiceOnly){location.href='./lab.html';return}
   machineAudio(false);
   if(collection){collection=false;home();menu.show('collection');return}
@@ -206,7 +211,7 @@ function resume(name){
 function retry(){if(!s||replay)return;start(s.config)}
 function teach(ids){
  dock.finish();clearSurface();mode='lesson';
- tutorial.open(ids,s.config.size,practiceOnly,collection);
+ tutorial.open(ids,s.config.size,practiceOnly,collection&&!lessonReview,!!lessonReview);
 }
 function play(){
  dock.finish();
@@ -386,13 +391,18 @@ async function boot(){
  [biology,circuit,effects]=await Promise.all([createBiology(),loadCirculation(),chamberEffects(ctx),chamber.load()]);await gallery.loadGallery(biology);
  controller=input({settings,menu,unlock,submit,navigate,accept:play,
   lessonAction:()=>mode==='lesson'?(tutorial.paused?'pause':tutorial.expected):null,retry,
+  lessonAlternate:()=>tutorial.alternate,
   back:()=>{if(menu.page==='brief'||menu.page==='results')home();else menu.back()},suspend,fullscreen});
  window.addEventListener('pagehide',store);
  window.addEventListener('error',e=>{if(e.error){suspend();warn('Game interrupted: '+e.message)}});
  if(native&&settings.fullscreen)await native.invoke('set_fullscreen',{on:true});
  if(!native)settings.fullscreen=!!document.fullscreenElement;
  $('loading').hidden=true;
- if(practiceOnly){
+ if(new URLSearchParams(location.search).has('reviewLessons')){
+  mode='review';
+  const {createReview}=await import('./lesson-review.js');
+  lessonReview=createReview(storage,practice,warn);
+ }else if(practiceOnly){
   practice(Number(previewId));
  }else home();
  requestAnimationFrame(frame);

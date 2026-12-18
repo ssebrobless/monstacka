@@ -112,7 +112,8 @@ export function createCues(){
   previous=a;
   let focus=null,alarm=null,nextMask=0;
   for(let i=0;i<4;i++){
-   const id=spec.enemies[i];
+   // A guided demonstration only teaches one threat, even in a shared room.
+   const id=s.lessonEnemy==null?spec.enemies[i]:i===0?s.lessonEnemy:null;
    slots[i]=id==null?null:threat(s,id,t-fired[id],true);
   }
   // Manual tests can inject an off-roster enemy. Never displace any room port.
