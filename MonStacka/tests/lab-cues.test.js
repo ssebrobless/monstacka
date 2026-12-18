@@ -29,6 +29,15 @@ test('Hold distinguishes storage, denied swap, retrieval and earned charge',()=>
  assert.equal(back.focus,stored.heldName.replace('HELD:','NOW:'));assert.equal(back.instruction,'DROP +1');assert.equal(s.piece.id,id);
  const earned=send(step(s,['drop']));assert.equal(earned.charge,'+1 · 1/3');
 });
+test('campaign prompts separate storing, retrieval and the landing that earns a charge',()=>{
+ const s=create({room:0,mode:'campaign',circulation:true,unlocked:127,assists:true});
+ const cues=createCues();
+ const read=key=>{for(const e of step(s,[key]))cues.event(e,s);return cues.readout(s)};
+ assert.deepEqual(read('hold').left,['LAND FIRST','THEN SWAP']);
+ assert.deepEqual(read('drop').left,['SWAP BACK','THEN LAND']);
+ assert.deepEqual(read('hold').left,['LAND TO','CHARGE']);
+ assert.equal(s.charge,0);read('drop');assert.equal(s.charge,1);
+});
 test('a fast loss leaves the earned dose and the occupied equipment on display',()=>{
  const {s,send}=fixture();
  for(const key of ['hold','drop','hold','drop'])send(step(s,[key]));

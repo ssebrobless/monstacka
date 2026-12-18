@@ -1,18 +1,20 @@
 // Image credits and adaptations: public/credits.html.
 import {circ} from './engine.js';
+import {growthAt} from './growth.js';
 import {bite} from './aggraso.js';
 import {grin} from './sorrisol.js';
+import {loadMounting,mountPlate,lamp,screw,wire,plate} from './mounting.js';
 export const tint=['#74eaff','#d795ff','#ffe658','#ff7052','#ffae58','#ff92c6','#b4f875'];
 const mint='#a6f6df',cream='#ffdfae';
 const clamp=n=>Math.max(0,Math.min(1,n));
 const img={},textures=new Map();
 export async function loadInjectors(){
  const files=['strip.webp','clear.png','mycelium.png','samples.png','recess.webp','tray.webp','sight.webp','neck.webp','clamp.webp','foot.webp','manifold.webp','rotor.webp','convection.webp','loom.png','rack.webp','/socket.png'];
- await Promise.all([...files,'/rigs/S01-base-1.png','/rigs/S01-base-2.png','/rigs/S01-base-3.png','/rigs/S01-base-4.png'].map(async path=>{
+ await Promise.all([loadMounting(),...[...files,'sheaths.webp','braid.webp','/rigs/S01-base-1.png','/rigs/S01-base-2.png','/rigs/S01-base-3.png','/rigs/S01-base-4.png'].map(async path=>{
   const name=path.replace('/',''),im=new Image();
   im.src=path.startsWith('/rigs/')?'./'+name:(path.startsWith('/')?'./assets/':'./assets/equipment/')+name;
   await im.decode();img[name.split('.')[0]]=im;
- }));
+ })]);
  img.jaws=[1,2,3,4].map(i=>img['rigs/S01-base-'+i]);
 }
 // Print each moving piece in its own coordinates once per grade, never read
@@ -23,7 +25,7 @@ let printedAt=-1;
 function printCabinet(amount){
  if(printedAt===amount)return;
  printedAt=amount;
- for(const name of ['recess','tray','sight','neck','clamp','foot','manifold','rotor','loom']){
+ for(const name of ['recess','tray','sight','neck','clamp','foot','manifold','rotor','loom','braid']){
   if(!originals.has(name))originals.set(name,img[name]);
   const source=originals.get(name),layer=document.createElement('canvas');
   layer.width=source.width;layer.height=source.height;
@@ -51,47 +53,41 @@ function strip(color){
  }
  return strips.get(color);
 }
-// Charge lamps are single LEDs cropped from the same photographed strip,
-// each from a different physical diode so the row never looks stamped.
-const lensX=[554,787,903,317],lenses=new Map();
-function lens(color,k){
- const key=color+k;
- if(!lenses.has(key)){
-  const layer=document.createElement('canvas');layer.width=56;layer.height=44;
-  const ctx=layer.getContext('2d');ctx.drawImage(img.strip,lensX[k]-28,7,56,44,0,0,56,44);
-  ctx.globalCompositeOperation='multiply';ctx.fillStyle=color;ctx.fillRect(0,0,56,44);
-  lenses.set(key,layer);
- }
- return lenses.get(key);
-}
-// Row of stock lamps. Lit lens = charged dose; ringed pulse = the next dose
-// fires; dark with an amber slash = hold disabled; red = contaminated.
+// Charge bank: one steel plate bolted to the cabinet carries a lamp per dose.
+// The lenses are single diodes cropped from the photographed strip. Charged =
+// lit lens; empty = dark glass; next dose = pulsing ring; locked = steel blank
+// screwed over every lens; contaminated = red. Leads run into a loom below.
 function charge(c,x,y,ui,t,reduce,ink){
  const goal=ui.goal||3,spit=ui.charge==='SPIT',locked=!ui.holdEnabled&&!spit;
- const pot=locked||spit?0:clamp(ui.amount)*goal,step=48,wave=reduce?.7:.62+.38*Math.sin(t*6);
+ const pot=locked||spit?0:clamp(ui.amount)*goal,step=44,r=12,wave=reduce?.7:.62+.38*Math.sin(t*6);
+ const amount=Math.max(0,printedAt)/100,w=(goal-1)*step+48,h=42,left=Math.round(x-w/2),top=y-21;
+ // Loom under the plate, entering it through a gland at either end.
+ const loom=top+h+5;
+ c.save();
+ c.fillStyle='#0009';c.beginPath();c.roundRect(left+8,loom-1,w-16,7,3);c.fill();
+ c.fillStyle='#0b1113';c.beginPath();c.roundRect(left+8,loom-2.5,w-16,5.5,2.7);c.fill();
+ c.fillStyle='#ffffff26';c.fillRect(left+11,loom-1.7,w-22,1);
+ c.fillStyle='#000a';for(let k=left+13;k<left+w-13;k+=4)c.fillRect(k,loom-2.3,1,5);
+ for(const gx of [left+5,left+w-12]){
+  c.fillStyle='#000a';c.fillRect(gx+.5,loom-3,8,8);
+  c.drawImage(plate(8,8,amount,1.5,'#9aa7a3'),gx,loom-4);
+ }
+ c.restore();
+ for(let i=0;i<goal;i++){
+  const cx=Math.round(x+(i-(goal-1)/2)*step);
+  const lead=i%2?'#a5523f':'#3d5f7a';
+  wire(c,cx-3,top+h-1,cx-3,loom-1,2,lead,1.6);
+ }
+ mountPlate(c,left,top,w,h,amount,6);
+ screw(c,left+6,top+6,2.5,.4);screw(c,left+w-6,top+6,2.5,2.1);
+ screw(c,left+6,top+h-6,2.5,1.2);screw(c,left+w-6,top+h-6,2.5,2.8);
  for(let i=0;i<goal;i++){
   const cx=x+(i-(goal-1)/2)*step,fill=clamp(pot-i);
   const next=!locked&&!spit&&ui.ready&&!ui.firing&&i===goal-1&&fill<1;
-  c.save();c.translate(cx,y);
-  c.fillStyle='#050a0c';c.strokeStyle=locked?'#3b4547':'#6f7e80';c.lineWidth=2;
-  c.beginPath();c.roundRect(-24,-17,48,34,9);c.fill();c.stroke();
   const color=spit?'#ff7052':ui.denied&&!fill?'#ff996d':ink;
   const power=spit?wave*.9:fill;
-  c.drawImage(lens(locked?'#2c3436':'#3a4547',i),-22,-17,44,35);
-  if(power>0){
-   c.globalAlpha=Math.min(1,.25+power*.75);c.drawImage(lens(color,i),-22,-17,44,35);
-   c.globalCompositeOperation='screen';c.globalAlpha=power*.55;c.drawImage(lens(color,i),-22,-17,44,35);
-   const g=c.createRadialGradient(0,0,0,0,0,30);g.addColorStop(0,color+'99');g.addColorStop(1,color+'00');
-   c.globalAlpha=power*.5;c.fillStyle=g;c.fillRect(-30,-24,60,48);
-  }else if(next||ui.denied&&!locked){
-   const power=next?wave:.8;
-   c.globalCompositeOperation='screen';c.globalAlpha=.3*power;c.drawImage(lens(color,i),-22,-17,44,35);
-   c.globalAlpha=1;c.strokeStyle=color;c.lineWidth=2;c.beginPath();c.roundRect(-22,-15,44,30,8);c.stroke();
-  }
-  if(locked){
-   c.globalAlpha=.9;c.strokeStyle='#c98b4a';c.lineWidth=2.5;c.beginPath();c.moveTo(-13,10);c.lineTo(13,-10);c.stroke();
-  }
-  c.restore();
+  const ring=locked?0:next?wave:ui.denied&&!fill?.8:0;
+  lamp(c,Math.round(cx),y,r,amount,{color,power,capped:locked,ring,k:i});
  }
 }
 // Light behind each rack handle. The photograph's own metal is turned into a
@@ -288,12 +284,6 @@ function bath(c,x,y,w,h,id,amount,t,lit,goal,stroke,contents){
   for(const [stop,alpha] of [[0,'33'],[.18,'76'],[.51,'a8'],[.8,'68'],[1,'28']])dye.addColorStop(stop,color+alpha);
   c.save();c.clip(liquid);
   c.fillStyle=dye;c.fillRect(left,level-3,w,h-level+3);
-  // Play the original rolling boil forward/backward to avoid a loop cut.
-  const frame=47-Math.abs(Math.floor(t*12)%94-47);
-  c.save();c.beginPath();c.rect(left,level-2,w,h);c.clip();
-  c.globalCompositeOperation='screen';c.globalAlpha=(lit?.31:.17)+stroke*.19;
-  c.drawImage(img.convection,(frame%8)*144,Math.floor(frame/8)*100,144,100,left,level-16,w,Math.min(w,h-level+30));c.restore();
-  if(lit)emission(c,left,level-h*.17,w,h*.55,color,.56+.12*Math.sin(t*4));
   c.restore();
  }
  if(contents)contents(c);
@@ -306,21 +296,28 @@ function bath(c,x,y,w,h,id,amount,t,lit,goal,stroke,contents){
   c.save();c.translate(cx,cy);c.rotate(Math.sin(t*1.2+id)*.05*lift);
   c.shadowColor='#03060a';c.shadowBlur=5;c.globalAlpha=.92;
   wakeSample(c,id,d,t,t>0&&(lit||v>=.99));c.restore();
-  if(v>0){
-   c.save();c.clip(liquid);
-   const front=c.createLinearGradient(left,0,-left,0);
-   for(const [stop,alpha] of [[0,'30'],[.2,'52'],[.5,'66'],[.82,'44'],[1,'1c']])front.addColorStop(stop,color+alpha);
-   c.fillStyle=front;c.fillRect(left,level-3,w,h-level+8);c.restore();
-  }
-  if(level>0){
-   c.save();c.fillStyle='#061015';c.globalAlpha=.5;
-   if(liquid){
-    const dry=new Path2D(liquid);dry.rect(left,-3,w,h+8);c.fill(dry,'evenodd');
-   }else c.fillRect(left,-3,w,h+3);
-   c.restore();
-  }
+ }
+ // Hold uses a whole animated rig; the other vats use a single feature.
+ // Both must sit behind the same moving water, even during a swap.
+ if(id!=null&&level>0){
+  c.save();c.fillStyle='#061015';c.globalAlpha=contents?.24:.5;
+  if(liquid){
+   const dry=new Path2D(liquid);dry.rect(left,-3,w,h+8);c.fill(dry,'evenodd');
+  }else c.fillRect(left,-3,w,h+3);
+  c.restore();
  }
  if(liquid){
+  c.save();c.clip(liquid);
+  if(id!=null){
+   const front=c.createLinearGradient(left,0,-left,0);
+   for(const [stop,alpha] of [[0,'30'],[.18,'52'],[.5,'66'],[.82,'44'],[1,'1c']])front.addColorStop(stop,color+alpha);
+   c.globalAlpha=contents?.62:1;c.fillStyle=front;c.fillRect(left,level-3,w,h-level+8);
+  }
+  const frame=47-Math.abs(Math.floor(t*12)%94-47);
+  c.globalCompositeOperation='screen';c.globalAlpha=(lit?.31:.17)+stroke*.19;
+  c.drawImage(img.convection,(frame%8)*144,Math.floor(frame/8)*100,144,100,left,level-16,w,h-level+21);
+  if(lit)emission(c,left,level-h*.17,w,h*.55,color,.56+.12*Math.sin(t*4));
+  c.restore();
   c.save();c.beginPath();c.rect(left+1,level-3,w-2,7);c.clip();
   c.strokeStyle=color+'ce';c.lineWidth=1.6;c.stroke(liquid);
   c.translate(0,-1);c.strokeStyle='#e5ffff7a';c.lineWidth=.8;c.stroke(liquid);c.restore();
@@ -361,18 +358,26 @@ function route(startX,startY,endX,endY,bow){
 }
 // Tubing stays on its own side of `edge`: the socket (drawn last) buries the
 // end, so no sleeve or dye ever reaches the board rail.
-function hose(c,sx,sy,ex,ey,bow,color,level,travel,inlet=false,edge=null){
+function hose(c,sx,sy,ex,ey,bow,color,level,travel,inlet=false,edge=null,sleeve=-1){
  const {path,strips}=route(sx,sy,ex,ey,bow);
  c.save();c.lineJoin='round';
  if(edge!=null){c.beginPath();if(ex>sx)c.rect(-60,-60,edge+60,1400);else c.rect(edge,-60,2200,1400);c.clip()}
  c.save();c.translate(2,4);c.lineWidth=12;c.strokeStyle='#000';c.globalAlpha=.3;c.stroke(path);c.restore();
  c.lineWidth=9;c.strokeStyle='#060a0d';c.stroke(path);
+ if(sleeve>=0){
+  c.globalAlpha=1;
+  for(const seg of strips){
+   c.save();c.translate(seg.x,seg.y);c.rotate(seg.angle);
+   c.drawImage(img.sheaths,seg.offset*640,sleeve*32,seg.span*640,32,-.5,-5.5,seg.length+1,11);
+   c.restore();
+  }
+ }
  c.lineWidth=5;c.strokeStyle=color;c.globalAlpha=level;c.stroke(path);
  for(const strip of strips){
   c.save();c.translate(strip.x,strip.y);c.rotate(strip.angle);
   const delta=Math.abs(strip.offset-travel)/.15;
   if(travel>=0&&travel<1&&delta<1){c.globalAlpha=.95*(1-delta*delta)**2;c.fillStyle=color;c.fillRect(-.5,-2.5,strip.length+1,5)}
-  c.globalAlpha=.64;c.drawImage(img.clear,strip.offset*640,0,strip.span*640,88,-.4,-4,strip.length+.8,8);c.restore();
+  c.globalAlpha=sleeve>=0?.2:.64;c.drawImage(img.clear,strip.offset*640,0,strip.span*640,88,-.4,-4,strip.length+.8,8);c.restore();
  }
  c.globalAlpha=.2;c.lineWidth=5;c.strokeStyle='#000';c.setLineDash([1.2,3.8]);c.stroke(path);c.setLineDash([]);
  if(!inlet){
@@ -382,12 +387,12 @@ function hose(c,sx,sy,ex,ey,bow,color,level,travel,inlet=false,edge=null){
  }
  c.restore();
 }
-function power(c,side){
+function power(c,side,living){
  c.save();c.translate(800,0);c.scale(side,1);
  // Braided sleeve exits the fascia. The entire fan of connectors tucks
  // behind the cabinet's lower return, not over a free-standing jack.
  c.translate(300,767);
- c.save();c.rotate(-1.16);c.drawImage(img.loom,-14,0,153,110);c.restore();
+ c.save();c.rotate(-1.16);c.drawImage(living?img.braid:img.loom,-14,0,153,110);c.restore();
  // Align the collar with the existing bolt in the sloping fascia.
  c.rotate(Math.PI/2);c.drawImage(img.socket,-22,-12,29,24);
  c.restore();
@@ -424,7 +429,7 @@ function returnLine(index){
  bend(left-2,300,left+2,360,8);clip();
  bend(left,420,left,y-23,16);
  bend(left,y,40,y,7);
- for(const seg of strips)seg.start/=total;
+ for(const seg of strips){seg.start/=total;seg.span=seg.len/total}
  return {path,strips,clips};
 }
 // Deterministic sub-pixel tremor for a machine under alert; the glass moves
@@ -441,6 +446,7 @@ export function drawHoldJar(c,s,opts,biology){
  const kick=still?0:opts.circuit.jarKick(t);
  for(let i=0;i<2;i++){
   const {path,strips,clips}=returns[i]??=returnLine(i);
+  const living=growthAt(s.config.room)>=(i? .58:.28);
   const pump=i===e.port&&dose<1;
   const outward=pump?e.into>=0:i===0;
   const hue=tint[pump?(outward?e.into:e.from):outward?e.old:s.hold]??mint;
@@ -455,10 +461,14 @@ export function drawHoldJar(c,s,opts,biology){
   c.lineWidth=6;c.strokeStyle=hue+'41';c.stroke(path);
   for(const seg of strips){
    c.save();c.translate(seg.x,seg.y);c.rotate(seg.angle);
+   if(living){
+    const radius=5.8+.7*Math.cos(t*3-seg.start*8);
+    c.globalAlpha=.8;c.drawImage(img.sheaths,seg.start*640,i*32,seg.span*640,32,-.5,-radius,seg.len+1,radius*2);
+   }
    if(progress>0&&progress<1&&Math.abs(seg.start-travel)<.1){
     c.fillStyle=hue;c.fillRect(-.4,-3,seg.len+1,6);
    }
-   c.globalAlpha=.72;c.drawImage(img.clear,seg.start*630,0,24,88,-.4,-4,seg.len+1,8);
+   c.globalAlpha=living?.17:.72;c.drawImage(img.clear,seg.start*640,0,seg.span*640,88,-.4,-4,seg.len+1,8);
    c.restore();
   }
   // Corrugation ribs and a soft top highlight, then saddle clips where the line rests on the cabinet.
@@ -532,11 +542,11 @@ function supply(c,x,color,turn,fill=0){
  c.beginPath();c.arc(0,0,14,0,Math.PI*2);c.clip();c.rotate(turn);
  c.globalAlpha=.63;c.drawImage(img.rotor,-14.31,-14.31,28.62,28.62);c.restore();
 }
-function intake(c,source,x,y,color,phase,level){
+function intake(c,source,x,y,color,phase,level,sleeve){
  // The lower pair feeds through the gap between the upper vessels.
  const lower=y>500;
  const port=lower?source+(x<source?-5:6):source+24;
- hose(c,port,313,x,y-19,lower?-15:x===source?-69:21,color,level,phase,true);
+ hose(c,port,313,x,y-19,lower?-15:x===source?-69:21,color,level,phase,true,null,sleeve);
 }
 export function drawInjectors(c,s,f,ui,reduce,dither=98){
  printCabinet(dither);
@@ -545,13 +555,12 @@ export function drawInjectors(c,s,f,ui,reduce,dither=98){
  const splash=rhythm?.splash??0,bass=rhythm?.bass??0;
  const pulse=reduce ? .65 : .54-.38*Math.cos(t*5.5),signal=ui.urgent?pulse:.12;
  const ink=tint[assist]??mint,flow=ui.activeColor??ink;
- c.save();
- power(c,-1);power(c,1);
- cabinet(c,462);cabinet(c,1138);
+ const organic=circ(s)?growthAt(s.config.room):0;
+ c.save();power(c,-1,organic>=.875);power(c,1,organic>=.94);cabinet(c,462);cabinet(c,1138);
  const pot=assist==null?0:ui.amount;
  const strength=ui.firing ? .92 : ui.active ? .65 : pot*.46;
- hose(c,518,511,x-8,base-92,66,flow,strength,reduce?-1:ui.travel,false,x-18);
- intake(c,462,462,387,ink,reduce?-1:ui.intake,ui.intake>=0?.9:.14);
+ hose(c,518,511,x-8,base-92,66,flow,strength,reduce?-1:ui.travel,false,x-18,organic>=.7?1:-1);
+ intake(c,462,462,387,ink,reduce?-1:ui.intake,ui.intake>=0?.9:.14,organic>=.15?2:-1);
  const locked=!ui.holdEnabled&&ui.charge!=='SPIT',spit=ui.charge==='SPIT',grey='#8fa0a2';
  const beat=reduce||!rhythm?.heart&&!rhythm?.bass?.15:clamp(Math.max(rhythm.heart??0,(rhythm.bass??0)*.9));
  crown(c,x,y,w,ui.urgent?tint[owner]??ink:flow,reduce?.3:rhythm?.rowPulse??beat);
@@ -579,8 +588,8 @@ export function drawInjectors(c,s,f,ui,reduce,dither=98){
   const slot=slots[i],col=i%2,row=i>>1,xx=1090+col*98,yy=382+row*185;
   const color=slot?tint[slot.id]:'#687778';
   const power=!slot ? .02 : slot.live ? .89 : slot.urgent ? pulse : slot.amount*.48;
-  intake(c,1138,xx,yy,color,!reduce&&slot?.amount>0?(t*.8+i*.23)%1:-1,slot?.amount>0?.46:.05);
-  hose(c,xx,yy+86,right+9,yy+30+col*56,62+col*34,color,power,reduce?-1:slot?.travel??-1,false,right+19);
+  intake(c,1138,xx,yy,color,!reduce&&slot?.amount>0?(t*.8+i*.23)%1:-1,slot?.amount>0?.46:.05,organic>=.2+i*.13?i%3:-1);
+  hose(c,xx,yy+86,right+9,yy+30+col*56,62+col*34,color,power,reduce?-1:slot?.travel??-1,false,right+19,organic>=.4+i*.14?(i+1)%3:-1);
  }
  for(let i=0;i<4;i++){
   const slot=slots[i],xx=1090+i%2*98,yy=382+(i>>1)*185;

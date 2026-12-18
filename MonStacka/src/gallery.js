@@ -287,10 +287,11 @@ function strainRelief(c,sign,upper){
 
 const veins=[];
 // Hardware swaps are discrete. Progress changes which leads are installed,
-// never how much of one lead has been painted. Stage 3 has six of twelve.
-const swapOrder=[[[6,1,10],[8,3,5]],[[11,4,7],[2,0,9]]];
+// never how much of one lead has been painted.
+const swapOrder=[[[3,0,4],[8,6,10]],[[2,5,1],[7,9,11]]];
 function livingLead(sign,k,top){
- const count=[0,2,6,9,12][floor]+(floor===0||floor===4?0:Math.floor(room*3/rooms[floor]));
+ const count=[0,1,4,6,6][floor]+(floor===1?Math.min(room,2):floor===2?Math.min(room,1):0);
+ if(!circuit)return swapOrder[sign===-1?0:1][top?0:1][k]<[0,2,6,9,12][floor];
  return swapOrder[sign===1?1:0][top?0:1][k]<count;
 }
 function livingJacket(sign,k,top){
@@ -1035,7 +1036,8 @@ function instruments(c,s,spec,down,opts){
 function cues(c,s,opts){
  const {x,y,w,h,unit:u}=field(),ghost=bottom(s),echo=active(s)===4;
  if(opts.circuit)opts.landingY=ghost;
- for(const [i,j] of parts[s.piece.id][s.piece.rot].cells){
+ if(ghost>s.piece.y)for(const [i,j] of parts[s.piece.id][s.piece.rot].cells){
+  if(ghost+j<0)continue;
   rect(c,x+(s.piece.x+i)*u+1,y+(ghost+j)*u+1,u-2,u-2,echo?'#ffc67850':'#b2fcff12',3,echo?'#ffc36d':opts.contrast?'#fff':'#c2f5edab',opts.contrast||echo?3:1.4);
  }
  const spec=roomRules(s.config);

@@ -49,7 +49,7 @@ function assistPanel(s,shot,dose,denied,swapped,ended){
  const panel={goal,assist,heldName,ready,active:a>=0,firing,travel:firing?age/.8:-1,
   intake:!locked&&!blocked&&!firing&&t-dose<.55?(t-dose)/.55:-1,
   amount:firing?clamp(1-(age-.24)/.64):blocked?1:(s.charge-clamp(1-(t-dose-.18)/.32))/goal,
-  leftTitle:s.fromHold?'Retrieved':'Held assist',left:held==null?['STORE ONE','THEN SWAP','IT BACK']:[ABILITIES[held],...benefits[held]],
+  leftTitle:s.fromHold?'Retrieved':'Held assist',left:held==null?['HOLD TO','STORE']:[ABILITIES[held],...benefits[held]],
   focus:s.fromHold?upper(s.piece.id):held==null?'NO ASSIST':ABILITIES[held],
   charge:`${s.charge} / ${goal} DOSES`,instruction:s.fromHold?(ready?'DROP TO FIRE':'DROP +1'):s.swapped?'LAND FIRST':s.hold===null?'C · STORE':'C · RETRIEVE',
   denied:t<denied,swapPulse:t-swapped<.72};
@@ -63,6 +63,10 @@ function assistPanel(s,shot,dose,denied,swapped,ended){
    if(s.fromHold)panel.instruction='LAND FIRST';
   }
  }
+ if(circ(s)&&known&&held!=null){
+  // Retrieval arms a charge; only landing the retrieved piece spends it.
+  panel.left=s.fromHold?(ready?['LAND TO','FIRE']:['LAND TO','CHARGE']):['SWAP BACK','THEN LAND'];
+ }
  if(t<denied)panel.instruction='LAND FIRST';
  if(s.fromHold)panel.focus=`NOW: ${upper(s.piece.id)}`;
  if(age<1.35){
@@ -70,7 +74,7 @@ function assistPanel(s,shot,dose,denied,swapped,ended){
   const result=type==='stored'?'STORED':type==='preserved'?'CHARGE KEPT':a===id?'ACTIVATED':`${count} AFFECTED`;
   panel.leftTitle='Assist';panel.left=[ABILITIES[id],result];panel.focus=ABILITIES[id];panel.charge=result;
  }else if(s.swapped&&!s.fromHold){
-  panel.leftTitle='Stored';panel.left=[upper(s.hold),'LAND FIRST','C · SWAP BACK'];
+  panel.leftTitle='Stored';panel.left=['LAND FIRST','THEN SWAP'];
  }else if(a>=0&&!s.fromHold){panel.leftTitle='Active assist';panel.left=[ABILITIES[a],...benefits[a]]}
  else if(t<ended&&!s.fromHold)panel.left=['SEDATE ENDED','NORMAL FALL'];
  else if(s.storedAssist>=0&&!s.fromHold)panel.left=[ABILITIES[s.storedAssist],'WAITING FOR','TARGET'];
@@ -180,7 +184,6 @@ export function createCues(){
   if(controls&&controls.hold!=='KeyC'){
    const hold=controls.hold.replace(/^(Key|Digit|Arrow)/,'').toUpperCase();
    ui.instruction=ui.instruction.replace(/^C ·/,hold+' ·');
-   if(ui.left[2]==='C · SWAP BACK')ui.left[2]=hold+' · SWAP BACK';
   }
   if(ui.assist!=null&&ui.assist!==s.hold){
    ui.heldName=`${ui.firing?'FIRED':s.prepared>=0?'BANK':'NOW'}: ${upper(ui.assist)}`;

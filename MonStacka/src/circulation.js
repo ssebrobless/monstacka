@@ -1,9 +1,12 @@
 import { ABILITIES, chargeNeed, finale, preview, reserveSlots, roomRules } from './engine.js';
 import { missions, parts } from './content.js';
 import { tint } from './injectors.js';
+import { loadMounting, mountPlate, lamp, screw, wire, shield } from './mounting.js';
+import {growthAt} from './growth.js';
 
 // Simulation time keeps the photographic plates in sync across pauses and replays.
 export async function loadCirculation(){
+ await loadMounting();
  const [dial,driver,feed,tray,socket,membrane,roller,grafts]=await Promise.all(['dial','driver','feed','tray','socket','membrane','return','grafts'].map(async name=>{
   const im=new Image();
   im.src=name==='tray'?'./assets/equipment/tray.webp':name==='socket'?'./assets/socket.png':new URL(`../lab-media/${name}.webp`,import.meta.url).href;
@@ -27,12 +30,15 @@ export async function loadCirculation(){
   ctx.putImageData(px,0,0);return surface;
  }
  const neutral=[1,1,1];
- let metal,barrel,needlePlate,printLevel;
+ let metal,barrel,needlePlate,printLevel,tread;
  function grade(dither){
   if(printLevel===dither)return;
   printLevel=dither;
   const amount=dither/100;
-  metal=print(roller,136,99,[.85,.94,.9],amount);
+  metal=print(roller,136,99,[.85,.94,.9],amount,7);
+  // Print the entire motion strip on the same dot grid. The film keeps
+  // its original timing, with no readback or quantization during delivery.
+  tread=print(feed,feed.width,feed.height,[.95,1.02,1.01],amount,8);
   barrel=print(driver,300,84,neutral,amount);
   needlePlate=print(dial,dial.width,dial.height,neutral,amount*.65,12);
  }
@@ -113,13 +119,14 @@ export async function loadCirculation(){
   const col=(frame%5)*320,row=Math.floor(frame/5)*64;
   // Return run, glimpsed beneath the lip before it wraps back to the roller.
   c.save();c.beginPath();c.rect(44,222,546,10);c.clip();
-  c.drawImage(feed,col,row+38,320,16,0,221,578,12);
+  c.drawImage(tread,col,row+38,320,16,0,221,578,12);
   c.fillStyle='#010506c8';c.fillRect(44,222,546,10);
   c.fillStyle='#000b';c.fillRect(44,222,546,2);c.restore();
   // Rear guard rail along the whole run.
   c.drawImage(tray,40,142,550,12);
   c.save();c.clip(belt);
-  c.drawImage(feed,col,row,320,64,0,149,578,71);
+  c.imageSmoothingEnabled=false;
+  c.drawImage(tread,col,row,320,64,0,149,578,71);
   c.drawImage(rim,0,147);
   // The surface falls away and darkens as it turns over the roller.
   const wrap=c.createLinearGradient(14,0,98,0);
@@ -175,24 +182,26 @@ export async function loadCirculation(){
  }
  // Each 240px atlas tile has its own alpha relief traced over a cabinet seam.
  // Only the interior moves; even at peak pressure the footprint stays fixed.
- const seams=[[26,250,150,97],[1443,252,129,186],[310,444,140,93],[1226,490,120,100],[1435,541,134,185],
-  [295,222,164,61],[1023,242,227,67],[531,293,44,185],[234,526,127,160],[1135,649,216,78]];
+ const seams=[[19,242,148,102],[1425,243,149,157],[308,430,133,106],[1213,472,126,113],[1424,545,139,192],
+  [286,217,184,73],[1032,242,198,72],[525,280,51,176],[235,519,124,128],[1150,637,176,87],
+  [146,73,102,107],[990,214,62,104],[377,732,196,54],[984,724,191,69],[1509,208,91,115,52],[15,655,231,87,78]];
+ // Grow out of the two specimen rails first, then climb around the monitors.
+ const order=[5,6,2,3,10,1,0,9,11,8,4,7,12,13,15,14];
  const layer=document.createElement('canvas');layer.width=layer.height=240;
  const tissueCtx=layer.getContext('2d');
  // Feather the recorded vapor into a plume with a narrow origin at the vent.
  const vapor=tissueCtx.createRadialGradient(66,68,4,66,68,66);
  vapor.addColorStop(0,'#fff');vapor.addColorStop(.56,'#ffffff85');vapor.addColorStop(1,'#fff0');
  function tissue(c,s,reduce,beat,img,life,coverage,impactScale){
-  const floor=+missions[s.config.room].id[0];
-  const size=coverage??Math.max(0,(floor-2)/3),t=reduce?0:s.time;
+  const size=coverage??growthAt(s.config.room),t=reduce?0:s.time;
   if(size<=0)return;
   const recoil=reduce?0:settle(t-strike,38);
   const response=reduce?0:beat*.18+recoil*.13+(life?life.pressure*.11-life.clear*.18:0);
   const displacement=reduce?0:shake(t)*impactScale*(1+(life?.clear??0)*Math.min(2,(life?.lines??0)*.35));
   c.save();c.shadowColor='#130505ea';c.shadowOffsetY=3;c.shadowBlur=4;
-  for(let j=0;j<seams.length;j++){
-   const alpha=Math.min(1,size*seams.length-j);if(alpha<=0)break;
-   const [x,y,w,h]=seams[j],p=tissueCtx;
+  for(let n=0;n<order.length;n++){
+   const j=order[n],alpha=Math.min(1,size*order.length-n);if(alpha<=0)break;
+   const [x,y,w,h,height=h]=seams[j],p=tissueCtx;
    p.clearRect(0,0,w,h);
    p.drawImage(grafts,j%5*240,Math.floor(j/5)*240,w,h,0,0,w,h);
    const k=35-Math.abs((Math.floor(t*10)+j*23)%70-35);
@@ -207,8 +216,8 @@ export async function loadCirculation(){
    p.save();p.globalCompositeOperation='source-atop';p.globalAlpha=.12+response*.33;
    p.drawImage(img.specular,wet%8*96,Math.floor(wet/8)*72,96,72,0,0,w,h);
    p.restore();c.globalAlpha=alpha;
-   const follow=x+w<=356||x>=1244?displacement:0;
-   c.drawImage(layer,0,0,w,h,x,y+follow,w,h);
+   const follow=y>=242&&y<700&&(x+w<=360||x>=1210)?displacement:0;
+   c.drawImage(layer,0,0,w,h,x,y+follow,w,height);
   }
   c.restore();
   if(!reduce){
@@ -254,7 +263,11 @@ export async function loadCirculation(){
    c.drawImage(barrel,208,0,92,84,248+push,y,92,84);
    c.drawImage(socket,29,y+62,23,18);
    c.drawImage(tray,37,y+80,313,9);
-   if(!loaded){c.fillStyle=locked?'#050b0dc4':'#050b0d58';c.fillRect(40,y,300,80)}
+   if(!loaded){c.fillStyle=locked?'#050b0da8':'#050b0d58';c.fillRect(40,y,300,80)}
+   if(!locked&&!loaded){
+    // Empty receptacle: dry sight glass waiting for a dose.
+    c.save();c.strokeStyle='#9aaaa44a';c.lineWidth=1.2;c.beginPath();c.roundRect(113,y+47,82,26,4);c.stroke();c.restore();
+   }
    // Dye sits inside the real barrel, bounded by a rubber piston that follows the fill.
    if(loaded){
     c.save();c.globalCompositeOperation='screen';c.globalAlpha=.7;
@@ -278,14 +291,24 @@ export async function loadCirculation(){
    text(c,key,87,y+32,26,loaded?ink:'#82948e',30);
    text(c,head,167,y+31,124,loaded?ink:locked?'#d3b57f':'#82948e',25);
    c.shadowBlur=0;
+   // Status pod bolted above the drive head: a photographed lens in a steel
+   // boss, wired into the pump case. Lit = dose loaded; dark = empty;
+   // steel blank = locked.
+   const grade8=(printLevel||0)/100;
+   wire(c,254,y+25,240,y+31,3,'#273033',2.4);
+   c.fillStyle='#04080a';c.beginPath();c.ellipse(240,y+31,2.4,3,0,0,7);c.fill();
+   mountPlate(c,252,y+3,82,30,grade8,5);
+   c.fillStyle='#04080a';for(let g=0;g<6;g++)c.fillRect(284+g*5,y+11,2,14);
+   c.fillStyle='#ffffff30';for(let g=0;g<6;g++)c.fillRect(286+g*5,y+11,1,14);
+   screw(c,325,y+9,2.4,.5+i);screw(c,325,y+27,2.4,2.2+i);
+   lamp(c,274,y+18,9,grade8,{color:ink,power:loaded?ease:0,capped:locked,k:i});
    if(locked){
-    // Padlock and floor requirement on the barrel, where the dose would be.
-    c.save();c.fillStyle='#071214d8';c.fillRect(114,y+48,80,24);
-    c.fillStyle='#9aa8a2';c.beginPath();c.roundRect(120,y+58,15,12,2);c.fill();
-    c.strokeStyle='#9aa8a2';c.lineWidth=3;c.beginPath();c.arc(127.5,y+58,4.5,Math.PI,0);c.stroke();
-    c.fillStyle='#071214';c.fillRect(126.5,y+62,2,4);
-    c.restore();
-    text(c,`FLOOR 0${i+2}`,164,y+66,52,'#d3b57f',17);
+    // Lock-out cover screwed over the syringe, floor requirement stamped on it.
+    c.save();c.shadowColor='#000d';c.shadowBlur=5;c.shadowOffsetY=3;c.fillStyle='#000';c.fillRect(108,y+45,96,30);c.restore();
+    c.drawImage(shield(96,30,grade8),108,y+45);
+    screw(c,196,y+51,2.3,.9);screw(c,196,y+69,2.3,2.4);
+    c.fillStyle='#ffffff66';text(c,`FLOOR 0${i+2}`,164,y+67,52,'#ffffff66',17);
+    text(c,`FLOOR 0${i+2}`,164,y+66,52,'#1a2225',17);
    }
    c.restore();
   }

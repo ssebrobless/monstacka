@@ -1,12 +1,72 @@
 import { parts } from './content.js';
 import { jointLayer, prepareJoints, emoteFrame, awareFrame, reachBox, EMOTE_PAD } from './rig-joints.js';
+import { fits } from './engine.js';
 import {bite} from './aggraso.js';
 import {grin} from './sorrisol.js';
 import { hash, clamp, reactionTuning, readOrganism, distressOf, gazeVector, qHalf, recoilBands, bandDistance, recoilPower, planFragment } from './fragments.js';
 
 const bayer = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
-const assetRoot = `${import.meta.env.BASE_URL}rigs/`;
+const assetRoot = `${import.meta.env?.BASE_URL ?? '/'}rigs/`;
 const DOT = 4, LEVELS = 6;
+function occupiedAt(s,x,y,positions){
+  return y>=s.rows-(s.guard?.length??0)||s.repairs?.some(a=>a.x===x&&a.y===y)||
+    (positions?positions.has(`${x},${y}`):s.cells.some(a=>a.x===x&&a.y===y));
+}
+
+// A rejected spawn never entered the chamber. Do not leave a fragment of
+// it on the ceiling, even when only one of its four cells was obstructed.
+export function visiblePiece(s, locked = null) {
+  const p = s.piece;
+  if (!p || s.status === 'won' || !parts[p.id]) return null;
+  const cells = parts[p.id][p.rot].cells.map(([a, b]) => ({ x: p.x + a, y: p.y + b }));
+  if (s.status === 'playing') return cells;
+  // A top-out lock never joins the pile, so it stays the visible piece.
+  if (locked && locked.id === p.id && locked.x === p.x && locked.y === p.y && cells.every(c => c.y >= 0)) return null;
+  return cells.some(c=>occupiedAt(s,c.x,c.y))?null:cells;
+}
+
+// Whether a free-reaching emote (tongue, jaws) would poke into the pile, a wall
+// or the floor. Only the area beyond the piece's own bounding box counts.
+export function emoteBlocked(s, id, rot, x, y, emo, size, positions) {
+  const [l, t, r, b] = reachBox(id, emo);
+  if (l + t + r + b <= 0) return false;
+  const base = parts[id][0], shape = parts[id][rot];
+  const kx = base.w / (size[0] - 64), ky = base.h / (size[1] - 64);
+  const hw = base.w / 2, hh = base.h / 2, a = rot * Math.PI / 2;
+  const co = Math.round(Math.cos(a)), si = Math.round(Math.sin(a));
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const px of [-l * kx - hw, base.w + r * kx - hw]) for (const py of [-t * ky - hh, base.h + b * ky - hh]) {
+    const wx = px * co - py * si, wy = px * si + py * co;
+    x0 = Math.min(x0, wx); x1 = Math.max(x1, wx); y0 = Math.min(y0, wy); y1 = Math.max(y1, wy);
+  }
+  const cx = x + shape.w / 2, cy = y + shape.h / 2, eps = 1e-3;
+  for (let iy = Math.floor(cy + y0 + eps); iy < Math.ceil(cy + y1 - eps); iy++) for (let ix = Math.floor(cx + x0 + eps); ix < Math.ceil(cx + x1 - eps); ix++) {
+    if (ix >= x && ix < x + shape.w && iy >= y && iy < y + shape.h) continue;
+    if (ix < 0 || ix >= s.cols || occupiedAt(s,ix,iy,positions)) return true;
+  }
+  return false;
+}
+
+// Keep the original yellow outside the socket. Cast a warm, directional
+// shadow around the mouth without changing the teeth, sclera or ink.
+// amount (0..1) is the dither slider: 0 gives a plain soft shadow.
+export function gradeMuwerde(p, W, H, offset, focus, amount) {
+  const cx = focus.x + focus.w / 2 - offset.x, cy = focus.y + focus.h / 2 - offset.y;
+  const rx=focus.w/2,ry=focus.h/2,k=Math.SQRT1_2/DOT;
+  for(let y=Math.max(0,Math.floor(cy-ry*1.5));y<Math.min(H,cy+ry*1.8);y++){
+    for(let x=Math.max(0,Math.floor(cx-rx*1.5));x<Math.min(W,cx+rx*1.8);x++){
+      const i=(y*W+x)*4;
+      if(!p[i+3])continue;
+      const nx=(x-cx)/rx,ny=(y-cy)/ry;
+      const falloff=1-Math.abs(Math.hypot(nx-.08,ny-.12)-.96)/.58;
+      if(falloff<=0)continue;
+      const shade=falloff*falloff*Math.min(1,.72+.13*nx+.2*ny);
+      const dot=(bayer[(Math.floor((y-x)*k)&3)*4+(Math.floor((x+y)*k)&3)]+.5)/16;
+      const m=shade+amount*(Math.floor(shade*4+dot)/4-shade);
+      p[i]*=1-.11*m;p[i+1]*=1-.19*m;p[i+2]*=1-.14*m;
+    }
+  }
+}
 
 async function image(url) {
   const im = new Image();
@@ -17,14 +77,14 @@ async function image(url) {
 
 // Print the ordered dither into each actual painted layer, keeping it attached
 // to the art during joints and rotations rather than to the screen.
-function printed(im, amount, skin, relief, part, shape) {
+function printed(im, amount, skin, relief, part, shape, focus = null) {
   if (!amount && !skin) return im;
   const canvas = document.createElement('canvas');
   canvas.width = im.width; canvas.height = im.height;
   const c = canvas.getContext('2d', {willReadFrequently:true});
   c.drawImage(im, 0, 0);
   const pixels = c.getImageData(0, 0, im.width, im.height);
-  const fade=skin ? .16*amount : 0;
+  const fade=skin&&!focus ? .16*amount : 0;
   // Model the stitched pads in the original rig's coordinates. Split parts
   // (especially tongue slices) must not each acquire an artificial bevel.
   const broad=skin||/Socket|Backing|Mouth|Lip and gum|Bridge/.test(part.name);
@@ -73,6 +133,7 @@ function printed(im, amount, skin, relief, part, shape) {
     // Keep the faces bright; pull only the skin towards the room's muted print.
     for(let ch=k;ch<k+3;ch++)p[ch]+=delta+(l*255-p[ch])*fade;
   }
+  if (skin && focus) gradeMuwerde(p, W, H, part, focus, amount);
   c.putImageData(pixels, 0, 0);
   return canvas;
 }
@@ -110,6 +171,7 @@ export async function createBiology() {
   // Spawn emote of the active piece: {id,at}; pending until the matching piece is drawn.
   let emote = null, spawned = null;
   const skinReady=new Uint8Array(rigs.length);
+  let locked = null;
   let layout = null, snapshot = [], samples = new Map(), seams = new Map(), eyeSets = new Map(), eyeTints = new Map();
   // Environmental awareness. Reaction frames are cached by quantized state in a
   // small pool of rig-sized canvases, so same-state monsters share one paint.
@@ -124,7 +186,8 @@ export async function createBiology() {
     inkAmount=amount;inkRelief=relief;
     stamps.fill(-1);emoStamps.fill(-1);demStamps.fill(-1);skinReady.fill(0);
     rigs.forEach((rig,id)=>{
-      rig.ink=rig.images.map((im,i)=>printed(im,amount/100,i===0,relief,rig.parts[i],parts[id][0]));
+      const focus=id===2?{x:rig.parts[1].x,y:rig.parts[1].y,w:rig.images[1].width,h:rig.images[1].height}:null;
+      rig.ink=rig.images.map((im,i)=>printed(im,amount/100,i===0,relief,rig.parts[i],parts[id][0],i===0?focus:null));
       if(id===3)rig.jawInk=rig.ink.slice(1,5);
     });
     samples.clear();seams.clear();eyeSets.clear();eyeTints.clear();groupSets.clear();pool.clear();
@@ -311,7 +374,7 @@ export async function createBiology() {
       contacts.set(key,j.since);
     }
     for (const f of fragments) f.surround=Math.min(1,f.joined/(f.cells.length*1.3+1));
-    layout={cols:s.cols,groups:fragments,nodes,joins,contacts,impact:null};
+    layout={cols:s.cols,groups:fragments,nodes,joins,contacts,occupied,impact:null};
     return layout;
   }
 
@@ -690,7 +753,14 @@ export async function createBiology() {
     const now=phaseAge(s);
     let emo=null;
     if(settings.circuit&&!reduced&&mode!==1){
-      if(isActive&&emote?.id===id){emo=emoteFrame(id,now-emote.at,emote.brace);if(emo)emo.reach=1}
+      if(isActive&&emote?.id===id&&s.status==='playing'){
+        emo=emoteFrame(id,now-emote.at,emote.brace);
+        if(emo){
+          emo.reach=1;
+          // Stacked near the top, the gesture stays inside the piece's own footprint.
+          if(EMOTE_PAD[id]&&emoteBlocked(s,id,rot,ox,oy,emo,rig.size,layout.occupied))emo.reach=0;
+        }
+      }
       else if(!activeMode&&distance===0&&mask===15&&impact)emo=emoteFrame(id,now-impact.at,0,true);
     }
     let squash = reduced ? 0 : .012*Math.sin(t*2.4);
@@ -845,7 +915,13 @@ export async function createBiology() {
     c.save();
     if (s.vision > phaseAge(s)) c.globalAlpha *= settings.reduce ? .35 : .39+.13*Math.cos((s.vision-phaseAge(s))*3);
     c.drawImage(pileCanvas,x,y);c.restore();
-    if (s.status!=='won' && s.piece && parts[s.piece.id]) {
+    const shown=s.status==='playing'?s.piece:visiblePiece(s,locked);
+    if (shown && s.status!=='playing') {
+      // Freeze a legal final pose without interpolation or an entry gesture.
+      const p=s.piece;
+      falling=null;emote=null;
+      body(c,p.id,p.rot,p.x,p.y,shown,15,x,y,u,clock,settings,voice,s,true);
+    } else if (shown) {
       const p=s.piece, shape=parts[p.id][p.rot], now=phaseAge(s);
       // Initial piece has no spawn event; a held or dealt piece does.
       if(spawned||!emote||emote.id!==p.id){
@@ -863,7 +939,9 @@ export async function createBiology() {
         falling.y=p.y;falling.at=now;
       }
       const lag=settings.reduce ? 0 : Math.max(0,1-(now-falling.at)/.07);
-      const py=p.y-lag;
+      // A sideways move beneath an overhang can invalidate the interpolated
+      // pose even when the actual piece fits at its current position.
+      const py=lag&&fits(s,p.id,p.rot,p.x,p.y-1)?p.y-lag:p.y;
       const cells=shape.cells.map(([a,b])=>({x:p.x+a,y:py+b}));
       body(c,p.id,p.rot,p.x,py,cells,15,x,y,u,clock,settings,voice,s,true);
     } else { falling=null;emote=null; }
@@ -873,15 +951,16 @@ export async function createBiology() {
     const now=phaseAge(s);
     if (e.type==='lock') {
       impact={at:now,owner:s.nextOwner-1,x:e.x,y:e.y};
-    }     else if (e.type==='clear' && e.rows?.length) {
+      locked={id:e.id,x:e.x,y:e.y};
+    } else if (e.type==='clear' && e.rows?.length) {
       clears.push({at:now,count:e.count||e.rows.length,bands:recoilBands(e.rows)});
       if (clears.length>6) clears.shift();
     } else if (e.type==='relief' || e.type==='released') reliefAt=now;
-    else if (e.type==='spawn') spawned={id:e.id,at:now};
+    else if (e.type==='spawn') { spawned={id:e.id,at:now};locked=null; }
     else if (e.type==='move' || e.type==='rotate') movement={at:now};
   }
   function reset() {
-    impact=null; movement=null; falling=null; emote=null; spawned=null; layout=null; snapshot=[];
+    impact=null; movement=null; falling=null; emote=null; spawned=null; locked=null; layout=null; snapshot=[];
     clears=[]; reliefAt=-9; born=new Map(); gazes.clear();
   }
   // emoteAge (seconds, null for none) plays that species' emote at that age

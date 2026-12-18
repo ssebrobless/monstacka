@@ -9,6 +9,7 @@ import * as gallery from './gallery.js';
 import tracks from './tracks.json';
 import {chapters,personalities,photos,screens,art} from './atmosphere-data.js';
 import {storyBoard} from './story-study.js';
+import {growthAt} from './growth.js';
 
 const $=id=>document.getElementById(id),screen=$('screen'),raw=screen.getContext('2d'),c=$('working').getContext('2d');
 const groups=gallery.floors.map((_,i)=>missions.map((m,j)=>+m.id[0]===i+1?j:-1).filter(j=>j>=0));
@@ -111,7 +112,7 @@ function choose(i){
  if(old!==chapter&&mix)playMix(mix);
  highlight($('reel'),chapter);const floor=chapters[chapter],saved=answers['floor'+chapter];
  $('code').textContent=`${m.id} / ${gallery.floors[chapter]}`;$('room').textContent=m.title;$('direction').textContent=floor[1]+'. '+floor[2];$('stage').textContent=m.id;$('progress').value=i;
- $('growth').value=saved?.growth??Math.round(100*i/19);$('light').value=saved?.lighting??1;
+ $('growth').value=saved?.growth??Math.round(100*growthAt(i));$('light').value=saved?.lighting??1;
  $('hall').textContent=scene==='room'?'View hallway':'View chamber';$('song').textContent=tracks[chapter].name+' · '+tracks[chapter].bpm+' BPM';
  $('jarDemo').hidden=$('coverage').hidden=scene==='hall';
  for(const [j,box] of [...$('floorVote').children].entries())box.hidden=j<5&&j!==chapter;
@@ -123,7 +124,7 @@ function composite(){
  $('amount').textContent=Math.round(level*100)+'%';$('splitText').textContent=$('split').value+'%';if(!loaded)return;
  c.drawImage(screen,0,0);
  if(scene==='room'){
-  const normal=Math.max(0,(chapter-1)/3);
+  const normal=growthAt(index);
   const pass=(x,w,coverage)=>{
    if(!w||!coverage)return;
    c.save();c.beginPath();c.rect(x,0,w,900);c.clip();

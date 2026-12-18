@@ -1,16 +1,18 @@
 import { parts } from './content.js';
 
 // A short articulated arm reaches in from the chamber wall and flashes the
-// photographed lamp (public/assets/equipment/beacon.png, left half dark, right
-// half lit) when an assist or enemy shot fires. It never covers the active piece.
+// photographed caged rotating beacon (public/assets/equipment/alarm.png) when an
+// assist or enemy shot fires. It never covers the active piece.
+// Sheet: 9 columns of FW x FH (0 = unlit, 1..8 = lit, reflector at 8 sweep
+// phases); row 0 is the red attack lamp, row 1 the teal assist lamp.
 let lamp = null;
 let handle,screw;
-const HALF = 150; // dark frame 0..HALF, lit frame HALF..300 in the 300x42 photo
+const FW = 84, FH = 79, SWEEP = 8, SPIN = 13; // reflector frames per second
 export async function loadBeacon() {
   if (lamp) return;
   const im = new Image();
   handle=new Image();screw=new Image();
-  im.src = './assets/equipment/beacon.png';
+  im.src = './assets/equipment/alarm.png';
   handle.src='./assets/equipment/rack.webp';screw.src='./assets/screw.png';
   await Promise.all([im.decode(),handle.decode(),screw.decode()]);
   lamp = im;
@@ -80,13 +82,17 @@ export function drawBeacon(c, s, f, shot, reduce) {
   const age = s.time - shot.at;
   if (age < 0 || age > TOTAL) return;
   const u = f.unit, cell = f.w / s.cols;
-  const lw = u * 1.65, lh = lw * 42 / HALF;
+  // Cage is nearly square; keep it inside the old strip's footprint so the
+  // wall-side reach and the piece clearance (room/pick) are unchanged.
+  const lh = u * .92, lw = lh * FW / FH;
   const { side, y } = pick(s, f, cell, lh, shot);
 
   // Arm extension 0..1 (reduce motion: a still, fading peek with no travel).
   let ext = reduce ? 1 : age < OUT ? ease(age / OUT) : age < BACK ? 1 : 1 - ease((age - BACK) / (TOTAL - BACK));
   if(ext<=0)return;
   const lit=reduce||age>FLASH0&&age<FLASH1;
+  const frame=!lit?0:reduce?1:1+Math.floor((age-FLASH0)*SPIN)%SWEEP;
+  const row=shot.type==='attack'?0:1;
   const fade=clamp(Math.min(age/.11,(TOTAL-age)/.22));
 
   const piece = s.piece;
@@ -123,22 +129,18 @@ export function drawBeacon(c, s, f, shot, reduce) {
   // of the piece. Mirror for the right wall.
   c.translate(tipX, cy);
   c.scale(-side, 1); // photo faces +x; side<0 keeps it, side>0 mirrors
-  const sx = lit ? HALF + 2 : 0, sw = HALF - 2;
-  const dw = lw * sw / (HALF - 2);
+  const dw = lw;
   if (lit) {
-    const g = c.createRadialGradient(-dw * .5, 0, 2, -dw * .5, 0, lw * 1.1);
-    g.addColorStop(0,shot.type==='attack'?'#ff613eb0':'#62ffd4ac');g.addColorStop(1,'#0000');
+    const r = lw * .95, gx = -dw * .5;
+    const g = c.createRadialGradient(gx, 0, 2, gx, 0, r);
+    g.addColorStop(0,row?'#62ffd49a':'#ff613e9a');g.addColorStop(1,'#0000');
     c.globalCompositeOperation = 'lighter';
     c.fillStyle = g;
-    c.fillRect(-dw * .5 - lw * 1.1, -lw * 1.1, lw * 2.2, lw * 2.2);
+    c.fillRect(gx - r, -r, r * 2, r * 2);
     c.globalCompositeOperation = 'source-over';
   }
-  c.drawImage(lamp, sx, 0, sw, 42, -dw, -lh / 2, dw, lh);
-  if(lit){
-    c.fillStyle=shot.type==='attack'?'#ff58398a':'#48ffc680';
-    c.fillRect(-dw,-lh/2,dw,lh);
-  }
-  c.strokeStyle = '#161818'; c.lineWidth = Math.max(1, u * .05);
-  c.strokeRect(-dw, -lh / 2, dw, lh);
+  // Pre-dithered pixels: keep them crisp instead of smoothing the grid away.
+  c.imageSmoothingEnabled = false;
+  c.drawImage(lamp, frame * FW, row * FH, FW, FH, -dw, -lh / 2, dw, lh);
   c.restore();
 }
