@@ -4,7 +4,7 @@ import { tint } from './injectors.js';
 
 // Simulation time keeps the photographic plates in sync across pauses and replays.
 export async function loadCirculation(){
- const [dial,driver,feed,tray,socket,membrane,roller]=await Promise.all(['dial','driver','feed','tray','socket','membrane','return'].map(async name=>{
+ const [dial,driver,feed,tray,socket,membrane,roller,grafts]=await Promise.all(['dial','driver','feed','tray','socket','membrane','return','grafts'].map(async name=>{
   const im=new Image();
   im.src=name==='tray'?'./assets/equipment/tray.webp':name==='socket'?'./assets/socket.png':new URL(`../lab-media/${name}.webp`,import.meta.url).href;
   await im.decode();return im;
@@ -27,7 +27,7 @@ export async function loadCirculation(){
   ctx.putImageData(px,0,0);return surface;
  }
  const neutral=[1,1,1];
- let metal,barrel,needlePlate,hide,printLevel;
+ let metal,barrel,needlePlate,printLevel;
  function grade(dither){
   if(printLevel===dither)return;
   printLevel=dither;
@@ -35,7 +35,6 @@ export async function loadCirculation(){
   metal=print(roller,136,99,[.85,.94,.9],amount);
   barrel=print(driver,300,84,neutral,amount);
   needlePlate=print(dial,dial.width,dial.height,neutral,amount*.65,12);
-  hide=[[1.06,.94,.84],[.94,.79,1.08],[1.05,1.04,.79]].map(tone=>print(membrane,768,624,tone,amount*.85,10));
  }
  let advance,marker,landing,needle,needleTime,outgoing,retrieval;
  const strokes=[-1,-1];
@@ -86,9 +85,11 @@ export async function loadCirculation(){
  function mount(c,img,dither){
   grade(dither);
   c.save();c.shadowColor='#000e';c.shadowBlur=10;c.shadowOffsetY=6;
-  c.drawImage(img.slide,1069,206,535,46);
-  c.drawImage(img.metal,1100,196,504,23);
-  c.fillStyle='#03101975';c.fillRect(1100,196,504,23);
+  // The vented chassis rail runs under the roller as well as the belt, so the
+  // discharge end is carried by the same frame as the rest of the conveyor.
+  c.drawImage(img.slide,1030,206,574,46);
+  c.drawImage(img.metal,1060,196,544,23);
+  c.fillStyle='#03101975';c.fillRect(1060,196,544,23);
   // One continuous shelf carries the gauge and the glass. The gauge's
   // threaded stem seats behind the shelf lip rather than floating above it.
   c.drawImage(tray,162,229,403,25);
@@ -105,16 +106,47 @@ export async function loadCirculation(){
  shade.addColorStop(.6,'#02050511');shade.addColorStop(.73,'#9eb2a735');
  shade.addColorStop(.76,'#03060960');shade.addColorStop(1,'#010203fa');
  r.fillStyle=shade;r.fillRect(0,0,576,75);
- // Side plate, bearings and belt return are one rectified machine photograph.
+ // The belt is one continuous strip that curves round the discharge roller.
  const belt=new Path2D();
- belt.moveTo(17,150);belt.lineTo(590,150);belt.lineTo(590,217);
- belt.lineTo(98,217);belt.lineTo(46,196);belt.closePath();
+ belt.roundRect(17,150,573,67,[33,0,0,33]);
  function drive(c,frame){
+  const col=(frame%5)*320,row=Math.floor(frame/5)*64;
+  // Return run, glimpsed beneath the lip before it wraps back to the roller.
+  c.save();c.beginPath();c.rect(44,222,546,10);c.clip();
+  c.drawImage(feed,col,row+38,320,16,0,221,578,12);
+  c.fillStyle='#010506c8';c.fillRect(44,222,546,10);
+  c.fillStyle='#000b';c.fillRect(44,222,546,2);c.restore();
+  // Rear guard rail along the whole run.
+  c.drawImage(tray,40,142,550,12);
   c.save();c.clip(belt);
-  c.drawImage(feed,(frame%5)*320,Math.floor(frame/5)*64,320,64,0,149,578,71);
-  c.drawImage(rim,0,147);c.restore();
-  c.drawImage(metal,0,144);
-  c.drawImage(tray,109,206,474,15);
+  c.drawImage(feed,col,row,320,64,0,149,578,71);
+  c.drawImage(rim,0,147);
+  // The surface falls away and darkens as it turns over the roller.
+  const wrap=c.createLinearGradient(14,0,98,0);
+  wrap.addColorStop(0,'#010404f0');wrap.addColorStop(.3,'#02080a90');
+  wrap.addColorStop(.62,'#8fa89c1c');wrap.addColorStop(1,'#0000');
+  c.fillStyle=wrap;c.fillRect(14,150,84,67);
+  c.restore();
+  c.drawImage(tray,40,206,543,15);
+  // Bearing block from the roller photograph, bolted to the chassis rail.
+  c.drawImage(metal,26,51,86,32,2,220,96,33);
+  c.fillStyle='#02080a70';c.fillRect(8,224,84,24);
+  // Rubber roller: the photographed drum body, shaded into a rounded cylinder.
+  const rx=13,rw=34,mid=rx+rw/2;
+  c.save();
+  c.shadowColor='#000d';c.shadowBlur=8;c.shadowOffsetX=3;
+  c.beginPath();c.roundRect(rx,145,rw,79,rw/2);c.fillStyle='#050a0b';c.fill();
+  c.shadowBlur=c.shadowOffsetX=0;c.clip();
+  for(let y=147;y<224;y+=32)c.drawImage(metal,9,16,20,32,rx,y,rw,32);
+  const round=c.createLinearGradient(rx,0,rx+rw,0);
+  round.addColorStop(0,'#000e');round.addColorStop(.2,'#0005');round.addColorStop(.36,'#c8e0d442');
+  round.addColorStop(.62,'#0004');round.addColorStop(1,'#000e');
+  c.fillStyle=round;c.fillRect(rx,145,rw,79);
+  c.fillStyle=c.createPattern(metal,'repeat');c.globalAlpha=.85;
+  c.fillRect(rx,145,rw,8);c.fillRect(rx,216,rw,8);c.globalAlpha=1;
+  c.fillStyle='#000a';c.fillRect(rx,153,rw,2);c.fillRect(rx,214,rw,2);
+  c.beginPath();c.arc(mid,149,2.5,0,Math.PI*2);c.arc(mid,220,2.5,0,Math.PI*2);c.fill();
+  c.restore();
  }
  function delivery(c,s,portrait,reduce){
   const count=preview(s),normal=roomRules(s.config).preview;
@@ -141,53 +173,55 @@ export async function loadCirculation(){
   }
   c.restore();
  }
- function tissue(c,s,reduce,beat,steam,life){
+ // Each 240px atlas tile has its own alpha relief traced over a cabinet seam.
+ // Only the interior moves; even at peak pressure the footprint stays fixed.
+ const seams=[[26,250,150,97],[1443,252,129,186],[310,444,140,93],[1226,490,120,100],[1435,541,134,185],
+  [295,222,164,61],[1023,242,227,67],[531,293,44,185],[234,526,127,160],[1135,649,216,78]];
+ const layer=document.createElement('canvas');layer.width=layer.height=240;
+ const tissueCtx=layer.getContext('2d');
+ // Feather the recorded vapor into a plume with a narrow origin at the vent.
+ const vapor=tissueCtx.createRadialGradient(66,68,4,66,68,66);
+ vapor.addColorStop(0,'#fff');vapor.addColorStop(.56,'#ffffff85');vapor.addColorStop(1,'#fff0');
+ function tissue(c,s,reduce,beat,img,life,coverage,impactScale){
   const floor=+missions[s.config.room].id[0];
-  if(floor<3)return;
-  const size=(floor-2)/3,t=reduce?0:s.time;
-  c.save();
-  // Occlude the LED bezels, but leave the inset glass and LCDs unobstructed.
-  c.beginPath();
-  c.rect(26,212,538,498);c.rect(1027,212,548,516);
-  c.roundRect(109,288,192,169,9);c.roundRect(1317,288,192,169,9);
-  c.roundRect(1283,566,238,138,34);
-  c.clip('evenodd');
-  function colony(x,y,width,angle,phase,mirror=1){
-   const frame=35-Math.abs((Math.floor(t*10)+phase)%70-35);
-   const recoil=reduce?0:settle(t-strike-(.025*phase%0.09),38);
-   c.save();c.translate(x,y);c.scale(mirror,1+.05*recoil);c.rotate(angle);
-   const tension=life?life.pressure*.06-life.clear*.12-life.relief*.045:0;
-   const w=width*(.42+size*.58)*(1+(reduce?0:beat*.04+tension));
-   const sx=(frame%6)*128,sy=Math.floor(frame/6)*104,skin=hide[phase%3];
-   c.shadowColor='#120205ee';c.shadowBlur=7;c.shadowOffsetY=5;
-   c.drawImage(skin,sx,sy,128,104,-w/2,-w*.4,w,w*.81);
-   c.shadowBlur=c.shadowOffsetY=0;
-   c.globalCompositeOperation='screen';c.globalAlpha=.24;
-   c.drawImage(skin,sx,sy,128,104,-w/2,-w*.4,w,w*.81);
-   c.restore();
-  }
-  // Grow along the rack's outside return, never across glass or the controls.
-  colony(83,274,123,.65,0);
-  colony(47,321,108,-.98,28);
-  colony(1517,268,134,.54,18,-1);
-  colony(1552,315,106,-.83,44,-1);
-  colony(329,518,93,-.71,37);
-  if(floor>=4){
-   colony(1269,529,105,-.81,25,-1);
-   colony(524,249,91,-.36,32);
-   colony(1482,256,85,.08,12);
-   colony(339,549,78,-.86,59,-1);
-  }
-  if(floor===5){
-   colony(362,254,74,.25,41);
-   colony(1148,250,74,.54,8,-1);
-   colony(1526,535,96,.4,50,-1);
+  const size=coverage??Math.max(0,(floor-2)/3),t=reduce?0:s.time;
+  if(size<=0)return;
+  const recoil=reduce?0:settle(t-strike,38);
+  const response=reduce?0:beat*.18+recoil*.13+(life?life.pressure*.11-life.clear*.18:0);
+  const displacement=reduce?0:shake(t)*impactScale*(1+(life?.clear??0)*Math.min(2,(life?.lines??0)*.35));
+  c.save();c.shadowColor='#130505ea';c.shadowOffsetY=3;c.shadowBlur=4;
+  for(let j=0;j<seams.length;j++){
+   const alpha=Math.min(1,size*seams.length-j);if(alpha<=0)break;
+   const [x,y,w,h]=seams[j],p=tissueCtx;
+   p.clearRect(0,0,w,h);
+   p.drawImage(grafts,j%5*240,Math.floor(j/5)*240,w,h,0,0,w,h);
+   const k=35-Math.abs((Math.floor(t*10)+j*23)%70-35);
+   p.save();p.globalCompositeOperation='source-atop';p.globalAlpha=.37+response;
+   p.translate(w/2,h/2);p.scale(j%2?1:-1,1);p.rotate((j%4-2)*.48);
+   const span=Math.max(w,h)*(2.05+response);
+   p.drawImage(membrane,k%6*192,Math.floor(k/6)*156,192,156,-span*.5,-span*.44,span,span*.88);
+   p.restore();
+   // Reflect the same filmed highlights as the cable jackets, but only on
+   // the raised tissue. Source-atop preserves the hand-fitted alpha edge.
+   const wet=31-Math.abs((Math.floor(t*9)+j*11)%62-31);
+   p.save();p.globalCompositeOperation='source-atop';p.globalAlpha=.12+response*.33;
+   p.drawImage(img.specular,wet%8*96,Math.floor(wet/8)*72,96,72,0,0,w,h);
+   p.restore();c.globalAlpha=alpha;
+   const follow=x+w<=356||x>=1244?displacement:0;
+   c.drawImage(layer,0,0,w,h,x,y+follow,w,h);
   }
   c.restore();
   if(!reduce){
-   const i=Math.floor(t*8)%24;
-   c.save();c.globalCompositeOperation='screen';c.globalAlpha=.28*size;
-   c.drawImage(steam,(i%6)*192,Math.floor(i/6)*192,192,192,224,405,134,147);
+   const i=23-Math.abs(Math.floor(t*9)%46-23);
+   const p=tissueCtx;
+   p.clearRect(0,0,132,132);
+   p.drawImage(img.steam,(i%6)*192,Math.floor(i/6)*192,192,192,0,0,132,132);
+   p.save();p.globalCompositeOperation='destination-in';p.fillStyle=vapor;p.fillRect(0,0,132,132);p.restore();
+   c.save();c.globalCompositeOperation='screen';
+   const vent=life?.relief??0;
+   c.globalAlpha=size*(.16+vent*.48);
+   const rise=76+vent*52;
+   c.drawImage(layer,0,0,132,132,18,468-rise*.66,94,rise);
    c.restore();
   }
  }
@@ -207,27 +241,51 @@ export async function loadCirculation(){
   c.save();c.drawImage(tray,166,229,143,17);
   c.fillStyle='#070e10';c.fillRect(38,544,310,183);
   for(let i=0;i<2;i++){
-   const y=547+i*90,id=s.reserves[i],ink=tint[id]||'#b2c2bd';
+   const y=547+i*90,id=s.reserves[i],locked=i>=ports,loaded=!locked&&id>=0;
+   const ink=loaded?tint[id]:'#b2c2bd';
+   const fill=loaded&&!reduce?Math.min(1,(s.time-strokes[i])/.28):+loaded;
+   const ease=1-(1-fill)**2;
    const pumpKick=reduce?0:settle(s.time-strokes[i],83)*2.2+settle(s.time-strike,57+i*9)*.85;
    c.save();c.translate(pumpKick,0);
-   c.drawImage(barrel,40,y);
+   // The pusher block and rod are cut from the photograph at the rod so the
+   // plunger can draw back as the dose fills, and sit pushed in when empty.
+   const push=loaded?-(1-ease)*7:-7;
+   c.drawImage(barrel,0,0,208,84,40,y,208,84);
+   c.drawImage(barrel,208,0,92,84,248+push,y,92,84);
    c.drawImage(socket,29,y+62,23,18);
    c.drawImage(tray,37,y+80,313,9);
-   // Use the pump's own LCD. Keep the graduations and clamp in front of dye.
-   c.fillStyle='#071214';c.fillRect(72,y+6,159,33);
-   c.fillStyle=ink+'34';c.fillRect(72,y+6,30,33);
-   c.shadowColor=ink+'88';c.shadowBlur=4;
+   if(!loaded){c.fillStyle=locked?'#050b0dc4':'#050b0d58';c.fillRect(40,y,300,80)}
+   // Dye sits inside the real barrel, bounded by a rubber piston that follows the fill.
+   if(loaded){
+    c.save();c.globalCompositeOperation='screen';c.globalAlpha=.7;
+    c.beginPath();c.roundRect(114,y+48,80,24,4);c.clip();
+    const glass=c.createLinearGradient(0,y+48,0,y+72);
+    glass.addColorStop(0,ink+'58');glass.addColorStop(.42,ink);glass.addColorStop(1,ink+'70');
+    c.fillStyle=glass;c.fillRect(114,y+48,80*ease,24);
+    c.globalAlpha=.4;c.fillStyle='#fff';c.fillRect(114,y+49,80*ease,1.5);
+    c.restore();
+    if(fill<1){c.fillStyle='#060b0c';c.fillRect(114+80*ease-3,y+48,4,24)}
+    c.save();c.strokeStyle=ink+'99';c.lineWidth=1.5;c.shadowColor=ink;c.shadowBlur=5;
+    c.beginPath();c.roundRect(113,y+47,82,26,4);c.stroke();c.restore();
+   }
    const key=controls?.['reserve'+(i+1)]?.replace(/^(Key|Digit|Arrow)/,'')||String(i+1);
-   text(c,key,87,y+31,24,ink,27);
-   text(c,i>=ports?`FLOOR 0${i+2}`:id<0?'EMPTY':ABILITIES[id],166,y+30,119,id<0?'#82948e':ink,23);
+   const head=locked?'LOCKED':id<0?'EMPTY':ABILITIES[id];
+   // The pump's LCD carries the large label; the shared glass sits over it.
+   c.fillStyle='#071214';c.fillRect(72,y+6,159,33);
+   c.fillStyle=loaded?ink+'50':'#9aaaa41c';c.fillRect(72,y+6,30,33);
+   c.fillStyle='#000a';c.fillRect(102,y+8,1.5,29);
+   c.shadowColor=loaded?ink+'aa':'#0000';c.shadowBlur=loaded?5:0;
+   text(c,key,87,y+32,26,loaded?ink:'#82948e',30);
+   text(c,head,167,y+31,124,loaded?ink:locked?'#d3b57f':'#82948e',25);
    c.shadowBlur=0;
-   if(id>=0){
-    c.save();c.globalCompositeOperation='screen';c.globalAlpha=.62;c.fillStyle=ink;
-    const fill=reduce?1:Math.min(1,(s.time-strokes[i])/.28);
-    c.beginPath();c.roundRect(115,y+50,68*fill,22,5);c.clip();
-    const glass=c.createLinearGradient(0,y+50,0,y+72);
-    glass.addColorStop(0,ink+'50');glass.addColorStop(.42,ink);glass.addColorStop(1,ink+'65');
-    c.fillStyle=glass;c.fillRect(115,y+50,68,22);c.restore();
+   if(locked){
+    // Padlock and floor requirement on the barrel, where the dose would be.
+    c.save();c.fillStyle='#071214d8';c.fillRect(114,y+48,80,24);
+    c.fillStyle='#9aa8a2';c.beginPath();c.roundRect(120,y+58,15,12,2);c.fill();
+    c.strokeStyle='#9aa8a2';c.lineWidth=3;c.beginPath();c.arc(127.5,y+58,4.5,Math.PI,0);c.stroke();
+    c.fillStyle='#071214';c.fillRect(126.5,y+62,2,4);
+    c.restore();
+    text(c,`FLOOR 0${i+2}`,164,y+66,52,'#d3b57f',17);
    }
    c.restore();
   }

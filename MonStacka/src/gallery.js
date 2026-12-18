@@ -1116,10 +1116,9 @@ export function matchFrame(s,opts,down,voice,frozen=false){
  g.restore();
  if(!opts.readout&&clock<hintUntil)handText(g,hint,1550,96,37,'#ffda92','right',470);
 }
-export function foreground(s,opts){
+export function foreground(s,opts,ctx=g,coverage){
  if(!opts.circuit)return;
- livingRack(g,opts.readout?.rhythm);
- opts.circuit.tissue(g,s,reduce,opts.readout?.rhythm?.heart??0,img.steam,opts.organism);
+ opts.circuit.tissue(ctx,s,reduce,opts.readout?.rhythm?.heart??0,img,opts.organism,coverage,opts.impactScale??1);
 }
 export function beginExit(s){
  const {x,y,w,h,unit:u}=field(),bodies=[];

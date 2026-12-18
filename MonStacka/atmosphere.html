@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MonStacka · Art Direction & Atmosphere Lab</title><link rel="icon" href="/assets/monster2.png"><link rel="stylesheet" href="./src/atmosphere.css"></head>
+<body>
+<header><img src="/assets/logo.png" alt="MonStacka"><div><small>Art direction / 01</small><h1>Atmosphere Lab</h1></div><div class="right"><span id="count"></span><button class="primary" id="export">Save answers ↓</button></div></header>
+<nav id="tabs" aria-label="Studies"></nav>
+<main>
+<section id="floors">
+ <div class="row"><div><small>01 / Chamber study</small><h2>How alive should the building feel?</h2></div><div class="tools"><button id="hall">View hallway</button><button id="pause">Pause motion</button></div></div>
+ <div id="reel"></div>
+ <div id="bench"><div class="plate"><canvas id="screen" width="1600" height="900" hidden></canvas><canvas id="working" width="1600" height="900"></canvas><div id="loading">Developing five chapters…</div><button id="zoom" aria-label="Enlarge comparison">Expand ↗</button></div>
+ <aside><small id="code"></small><h2 id="room"></h2><p id="direction"></p>
+ <label>Room progression <output id="stage"></output><input id="progress" type="range" min="0" max="19" value="0"></label>
+ <label id="coverage">Fitted tissue coverage <output id="amount"></output><input id="growth" type="range" min="0" max="100"></label>
+ <label id="jarDemo">Full specimen preview<select id="sample"><option value="-1">Normal charge</option></select></label>
+ <label>Light treatment<select id="light"><option value="0">Current game</option><option value="1" selected>Chapter palette</option><option value="2">Failing power</option></select></label>
+ <label>Compare · original on left <output id="splitText"></output><input id="split" type="range" min="0" max="100" value="0"></label>
+ <div class="row"><button id="original">Original</button><button id="half">Split</button><button id="proposal">Proposal</button></div></aside></div>
+ <p class="caption">The left side of Split uses normal chapter growth. The right uses your coverage and lighting. Select a full specimen to see its Hold expression, isolated facial sample and unlocked reserve pumps. This is a visual test; no charges or saves change in your game.</p>
+ <div class="pair"><article><small>Listening room</small><h3 id="song"></h3><div class="tools"><button id="music">Score only</button><button id="mixed">With machinery</button><button id="stop">Stop</button></div><p id="soundInfo" role="status">Switch mixes without restarting the track.</p></article><div id="floorVote"></div></div>
+</section>
+<section id="journey" hidden><small>02 / Hallway storyboard</small><h2>Should the hall change after a room?</h2><p>The photograph shows today’s hallway. The gold sketches show what we could add, not things you have to find. Click each room to follow a proposed sequence. For example, the coat falls between visits. That hints at a rushed evacuation without adding dialogue or a new objective.</p><p>There are two separate decisions per chapter: whether the hallway should tell this story, and whether its last room should play differently.</p><div id="stories"></div></section>
+<section id="cast" hidden><small>03 / Behavior studies</small><h2>Seven different ways to land</h2><div id="castNav" class="tools"></div><div class="pair"><article class="specimen"><canvas id="rig" width="650" height="500"></canvas><div class="tools"><button id="repeat">Replay landing</button><button id="slow" aria-pressed="false">¼ speed</button><button id="freeze" aria-pressed="false">Freeze</button><button id="call">Voice</button><button id="hit">Impact</button></div></article><div><article id="character"></article><div id="castVote"></div></div></div></section>
+<section id="materials" hidden><small>04 / Photographic source board</small><h2>Keep the hardware, change the surface</h2><p>Compare real source plates already in the project. These are material and mounting studies, not finished composites. <a href="/credits.html" target="_blank" rel="noopener">Image & footage credits ↗</a></p><div id="pairs"></div></section>
+<section id="screens" hidden><small>05 / Interface audit</small><h2>What can you read at a glance?</h2><p>These are stills from the previous build. The notes are ideas, not required fixes. Try a five-second check: can you spot the next room, your objective and how to retry? If yes, leave those screens alone. The last two frames reveal the ending.</p><div id="contact"></div><div id="screenVote"></div></section>
+<section id="handoff" hidden><small>06 / Artist handoff</small><h2>What still needs your hand?</h2><p>Nothing is blocking play. These three optional drawings cover the gaps that a crop or a lighting adjustment cannot solve. Keep your PSDs layered and at their original scale.</p><div id="tasks"></div><h2>Your decisions</h2><p id="summary"></p><div id="answers"></div><label>Anything else to change?<textarea id="general" rows="4"></textarea></label><div class="row"><span id="saved" role="status"></span><button class="primary" id="download">Download review JSON ↓</button></div></section>
+<footer><span>Review only · answers stay on this browser until you export.</span><button id="next"></button></footer>
+</main><dialog id="viewer"><form method="dialog"><button>Close ×</button></form><img alt=""><p></p></dialog><audio id="track" loop></audio><audio id="bed" loop></audio><audio id="voice"></audio><script type="module" src="./src/atmosphere.js"></script>
+</body></html>

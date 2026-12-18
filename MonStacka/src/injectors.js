@@ -1,16 +1,19 @@
 // Image credits and adaptations: public/credits.html.
 import {circ} from './engine.js';
+import {bite} from './aggraso.js';
+import {grin} from './sorrisol.js';
 export const tint=['#74eaff','#d795ff','#ffe658','#ff7052','#ffae58','#ff92c6','#b4f875'];
 const mint='#a6f6df',cream='#ffdfae';
 const clamp=n=>Math.max(0,Math.min(1,n));
 const img={},textures=new Map();
 export async function loadInjectors(){
  const files=['strip.webp','clear.png','mycelium.png','samples.png','recess.webp','tray.webp','sight.webp','neck.webp','clamp.webp','foot.webp','manifold.webp','rotor.webp','convection.webp','loom.png','rack.webp','/socket.png'];
- await Promise.all(files.map(async path=>{
+ await Promise.all([...files,'/rigs/S01-base-1.png','/rigs/S01-base-2.png','/rigs/S01-base-3.png','/rigs/S01-base-4.png'].map(async path=>{
   const name=path.replace('/',''),im=new Image();
-  im.src=(path.startsWith('/')?'./assets/':'./assets/equipment/')+name;
+  im.src=path.startsWith('/rigs/')?'./'+name:(path.startsWith('/')?'./assets/':'./assets/equipment/')+name;
   await im.decode();img[name.split('.')[0]]=im;
  }));
+ img.jaws=[1,2,3,4].map(i=>img['rigs/S01-base-'+i]);
 }
 // Print each moving piece in its own coordinates once per grade, never read
 // back the live frame. Liquid, text and light lenses keep their full range.
@@ -228,9 +231,48 @@ export function specimen(id,w,h,fill){
  const lift=clamp((fill-.09)/.91);
  return {d,down,up,lift,center:rest-lift*travel};
 }
+// Animate just the extracted feature. All slices remain under the dye, lip and glass.
+const smileParts=[{x:32,y:54},{x:35,y:70},{x:33,y:83},{x:38,y:84}];
+function wakeSample(c,id,d,t,awake){
+ const phase=(t+id*.47)%3.8;
+ const pulse=awake&&phase<1?Math.sin(phase*Math.PI)**2:0;
+ if(id===3){
+  const open=pulse*.66,scale=d/(438+135*open);
+  c.save();c.shadowBlur=0;c.scale(scale,scale);c.translate(-247,-173-53*open);
+  grin(c,open,smileParts,img.jaws);c.restore();return;
+ }
+ if(!pulse){c.drawImage(img.samples,id*144,0,144,144,-d/2,-d/2,d,d);return}
+ const draw=(y,h,dx,dy,dw,dh)=>c.drawImage(img.samples,id*144,y,144,h,dx,dy,dw,dh);
+ const u=d/144;
+ c.save();c.scale(u,u);
+ if(id===6){
+  // Leave headroom under the stopper and keep the back molar planted.
+  c.shadowBlur=0;c.translate(-70,-31-10*pulse);c.scale(140/145,62/64);
+  bite(c,img.samples,null,.68*pulse);
+ }else if(id===1){
+  for(let y=0;y<144;y+=4){
+   const v=y/144;
+   draw(y,4,-72+12*v*v*pulse, y-72-18*v*v*pulse,144,4.3);
+  }
+ }else{
+  const sy=1-pulse*[.32,0,.54,0,.09,.47][id];
+  c.rotate(id===4?.27*pulse:id===0?-.09*pulse:0);
+  draw(0,144,-72,-72*sy,144,144*sy);
+ }
+ c.restore();
+}
 // The collar and foot overlap the glass edges, not the specimen.
 function bath(c,x,y,w,h,id,amount,t,lit,goal,stroke,contents){
  const color=tint[id]??mint,v=clamp(amount),level=h*(1-v),left=-w/2;
+ // Pin both contact points to the glass. A pressure stroke raises the centre
+ // of the meniscus; neither reflections nor the dye can escape the curve.
+ const liquid=v>0?new Path2D():null;
+ if(liquid){
+  const ripple=Math.min(level,h-level,1.4+stroke*2)*Math.sin(t*3.8+x*.017);
+  liquid.moveTo(left,level-2);
+  liquid.bezierCurveTo(left+w*.22,level+4+ripple,w*.28,level+4-ripple,-left,level-2);
+  liquid.lineTo(-left,h+5);liquid.lineTo(left,h+5);liquid.closePath();
+ }
  c.save();c.translate(x,y);
  if(v>0&&id!=null){
   // Light spills from the liquid body itself and falls off past the glass.
@@ -244,14 +286,15 @@ function bath(c,x,y,w,h,id,amount,t,lit,goal,stroke,contents){
  if(v>0){
   const dye=c.createLinearGradient(left,0,-left,0);
   for(const [stop,alpha] of [[0,'33'],[.18,'76'],[.51,'a8'],[.8,'68'],[1,'28']])dye.addColorStop(stop,color+alpha);
-  c.fillStyle=dye;c.fillRect(left,level,w,h-level);
+  c.save();c.clip(liquid);
+  c.fillStyle=dye;c.fillRect(left,level-3,w,h-level+3);
   // Play the original rolling boil forward/backward to avoid a loop cut.
   const frame=47-Math.abs(Math.floor(t*12)%94-47);
   c.save();c.beginPath();c.rect(left,level-2,w,h);c.clip();
   c.globalCompositeOperation='screen';c.globalAlpha=(lit?.31:.17)+stroke*.19;
   c.drawImage(img.convection,(frame%8)*144,Math.floor(frame/8)*100,144,100,left,level-16,w,Math.min(w,h-level+30));c.restore();
   if(lit)emission(c,left,level-h*.17,w,h*.55,color,.56+.12*Math.sin(t*4));
-  c.beginPath();c.ellipse(0,level,w*.49,3+stroke*2,stroke*.035,0,Math.PI*2);c.strokeStyle=color+'be';c.lineWidth=1.5;c.stroke();
+  c.restore();
  }
  if(contents)contents(c);
  else if(id!=null){
@@ -262,14 +305,25 @@ function bath(c,x,y,w,h,id,amount,t,lit,goal,stroke,contents){
   const cy=center-lift*(sway*1.4+stroke*1.2),cx=Math.sin(t*.9+id)*3*lift;
   c.save();c.translate(cx,cy);c.rotate(Math.sin(t*1.2+id)*.05*lift);
   c.shadowColor='#03060a';c.shadowBlur=5;c.globalAlpha=.92;
-  c.drawImage(img.samples,id*144,0,144,144,-d/2,-d/2,d,d);c.restore();
+  wakeSample(c,id,d,t,t>0&&(lit||v>=.99));c.restore();
   if(v>0){
-   c.save();c.beginPath();c.rect(left,level,w,h-level+5);c.clip();
+   c.save();c.clip(liquid);
    const front=c.createLinearGradient(left,0,-left,0);
    for(const [stop,alpha] of [[0,'30'],[.2,'52'],[.5,'66'],[.82,'44'],[1,'1c']])front.addColorStop(stop,color+alpha);
-   c.fillStyle=front;c.fillRect(left,level,w,h-level+5);c.restore();
+   c.fillStyle=front;c.fillRect(left,level-3,w,h-level+8);c.restore();
   }
-  if(level>0){c.fillStyle='#061015';c.globalAlpha=.5;c.fillRect(left,-3,w,level+3);c.globalAlpha=1}
+  if(level>0){
+   c.save();c.fillStyle='#061015';c.globalAlpha=.5;
+   if(liquid){
+    const dry=new Path2D(liquid);dry.rect(left,-3,w,h+8);c.fill(dry,'evenodd');
+   }else c.fillRect(left,-3,w,h+3);
+   c.restore();
+  }
+ }
+ if(liquid){
+  c.save();c.beginPath();c.rect(left+1,level-3,w-2,7);c.clip();
+  c.strokeStyle=color+'ce';c.lineWidth=1.6;c.stroke(liquid);
+  c.translate(0,-1);c.strokeStyle='#e5ffff7a';c.lineWidth=.8;c.stroke(liquid);c.restore();
  }
  c.save();c.globalCompositeOperation='screen';c.globalAlpha*=.7;
  c.drawImage(img.sight,left,-6,w,h+10);
@@ -296,9 +350,13 @@ function route(startX,startY,endX,endY,bow){
   const px=startX+sign*bow*3*b*b*a+(endX-startX)*a*a*(3-2*a)-sign*14*3*b*a*a;
   const py=startY+22*3*b*b*a+(endY-startY)*a*a*(3-2*a)+32*3*b*a*a;
   const dx=px-x,dy=py-y;
-  strips.push({x,y,angle:Math.atan2(dy,dx),length:Math.hypot(dx,dy),offset:(k-1)/28});
+  strips.push({x,y,angle:Math.atan2(dy,dx),length:Math.hypot(dx,dy)});
   path.lineTo(px,py);x=px;y=py;
  }
+ // Use arc length: short segments at a socket must not slow the bolus down.
+ let distance=0;
+ for(const strip of strips){strip.offset=distance;distance+=strip.length}
+ for(const strip of strips){strip.offset/=distance;strip.span=strip.length/distance}
  const result={path,strips};harness.set(key,result);return result;
 }
 // Tubing stays on its own side of `edge`: the socket (drawn last) buries the
@@ -312,8 +370,9 @@ function hose(c,sx,sy,ex,ey,bow,color,level,travel,inlet=false,edge=null){
  c.lineWidth=5;c.strokeStyle=color;c.globalAlpha=level;c.stroke(path);
  for(const strip of strips){
   c.save();c.translate(strip.x,strip.y);c.rotate(strip.angle);
-  if(travel>=0&&travel<1&&Math.abs(strip.offset-travel)<.12){c.globalAlpha=.95;c.fillStyle=color;c.fillRect(-.5,-2.5,strip.length+1,5)}
-  c.globalAlpha=.64;c.drawImage(img.clear,strip.offset*640,0,22,88,-.4,-4,strip.length+.8,8);c.restore();
+  const delta=Math.abs(strip.offset-travel)/.15;
+  if(travel>=0&&travel<1&&delta<1){c.globalAlpha=.95*(1-delta*delta)**2;c.fillStyle=color;c.fillRect(-.5,-2.5,strip.length+1,5)}
+  c.globalAlpha=.64;c.drawImage(img.clear,strip.offset*640,0,strip.span*640,88,-.4,-4,strip.length+.8,8);c.restore();
  }
  c.globalAlpha=.2;c.lineWidth=5;c.strokeStyle='#000';c.setLineDash([1.2,3.8]);c.stroke(path);c.setLineDash([]);
  if(!inlet){
@@ -434,7 +493,10 @@ export function drawHoldJar(c,s,opts,biology){
     const x=(1-visible)*(-69+Math.sin(v*13+t*18)*5);
     ctx.drawImage(portraitBuffer,0,y,150,3,x-75*stretch,110-(108-y)*visible,150*stretch,3*visible+.5);
    }
-  }else biology.portrait(ctx,id,0,60+Math.sin(t*2)*2,143,98,t,opts);
+  }else{
+   const age=(t-e.at-.46)%4.3;
+   biology.portrait(ctx,id,0,60+Math.sin(t*2)*2,143,98,t,opts,still||age<0||age>1.1?null:age);
+  }
  });
  c.drawImage(img.socket,359,193,25,19);
  c.restore();
@@ -505,8 +567,7 @@ export function drawInjectors(c,s,f,ui,reduce,dither=98){
  text(c,heldName,462,346,178,22,locked||spit?grey:heldName==='EMPTY'?'#9bb8bb':ink);
  c.save();
  if(!reduce&&(ui.denied||spit))rattle(c,t,9,.55+.45*pulse);
- bath(c,462,387,140,137,assist,pot,t,ui.ready||ui.firing,ui.goal,splash*.55+(rhythm?.friendly?bass*.45:0));
- c.restore();
+ bath(c,462,387,140,137,assist,pot,t,ui.ready||ui.firing,ui.goal,splash*.55+(rhythm?.friendly?bass*.45:0));c.restore();
  shelf(c,462,533);pool(c,462,536,150,ink,pot);
  text(c,focus,462,566,165,24,spit?'#ff7052':locked?'#d9a26a':focus==='NO ASSIST'?'#9bb8bb':ink);
  charge(c,462,609,ui,t,reduce,ink);
